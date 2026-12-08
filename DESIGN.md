@@ -65,7 +65,9 @@ draw only while the card is still needed. The selected item takes priority and
 shows its small picture while the larger one loads. Pictures are kept by size
 and revision-aware item identity within the current document. A failed request
 remains retryable. Cards and their dialog distinguish loading, an available
-picture, a known absence of a preview and a temporary failure. An explanation
+picture, a known absence of a preview and a temporary failure. Refresh and
+changing the gallery location replace the current document's picture cache.
+Replies to earlier requests do not fill the replacement cache. An explanation
 such as absence of visible geometry comes from the source. Model and scene
 cards fit the whole picture inside their frame.
 

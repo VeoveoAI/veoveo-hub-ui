@@ -110,6 +110,12 @@ const veoveoGallery = (configure) => {
   // Pictures: the newest visible work first, with one place reserved for the dialog.
   const pictures = new Map();
   const drawing = new Map();
+  let pictureVersion = 0;
+  const revalidatePictures = () => {
+    pictureVersion += 1;
+    pictures.clear();
+    drawing.clear();
+  };
   const waiting = [];
   let running = 0;
   const pump = () => {
@@ -137,7 +143,8 @@ const veoveoGallery = (configure) => {
     if (answer?.status === "error") return { status: "error" };
     return { status: "unavailable", reason: answer?.reason };
   };
-  const keepPicture = (key, state) => {
+  const keepPicture = (key, state, version = pictureVersion) => {
+    if (version !== pictureVersion) return null;
     if (state.status !== "error") pictures.set(key, state);
     return state;
   };
@@ -150,15 +157,16 @@ const veoveoGallery = (configure) => {
       return existing.attempt;
     }
     const waiters = [needed];
+    const version = pictureVersion;
     const attempt = inTurn(async () => {
       try {
-        return keepPicture(key, pictureState(await config.thumbnail(item, wanted)));
+        return keepPicture(key, pictureState(await config.thumbnail(item, wanted)), version);
       } catch {
         return { status: "error" };
       }
-    }, () => waiters.some((waiting) => waiting()), selected);
+    }, () => version === pictureVersion && waiters.some((waiting) => waiting()), selected);
     drawing.set(key, { attempt, waiters });
-    void attempt.then(() => drawing.delete(key));
+    void attempt.then(() => { if (drawing.get(key)?.attempt === attempt) drawing.delete(key); });
     return attempt;
   };
   const gathering = (send) => {
@@ -190,14 +198,18 @@ const veoveoGallery = (configure) => {
       });
       try {
         const answers = await config.thumbnails(visible.map(({ item }) => item), "small");
-        visible.forEach(({ item, needed, done }, index) => {
+        visible.forEach(({ item, needed, done, version }, index) => {
+          if (version !== pictureVersion) {
+            done(null);
+            return;
+          }
           const answer = answers[index];
           if (!answer || answer.pending || answer.status === "pending") {
             if (needed()) void picture(item, "small", needed, false).then(done);
             else done(null);
             return;
           }
-          done(keepPicture(pictureKey(item, "small"), pictureState(answer)));
+          done(keepPicture(pictureKey(item, "small"), pictureState(answer), version));
         });
       } catch {
         visible.forEach(({ done }) => done({ status: "error" }));
@@ -212,7 +224,7 @@ const veoveoGallery = (configure) => {
     const known = pictures.get(pictureKey(item, "small"));
     if (known) return Promise.resolve(known);
     if (!config.thumbnails) return picture(item, "small", needed, false);
-    return new Promise((done) => askReady({ item, needed, done }));
+    return new Promise((done) => askReady({ item, needed, done, version: pictureVersion }));
   };
   const watcher = new IntersectionObserver((seen) => {
     for (const { isIntersecting, target } of seen) {
@@ -520,6 +532,7 @@ const veoveoGallery = (configure) => {
   };
 
   const go = (target) => {
+    revalidatePictures();
     at = target;
     filter = "all";
     $("search").value = "";
@@ -681,7 +694,7 @@ const veoveoGallery = (configure) => {
     }
   });
   $("again").addEventListener("click", () => retryListing?.());
-  $("refresh").addEventListener("click", () => load(true));
+  $("refresh").addEventListener("click", () => { revalidatePictures(); void load(true); });
   $("more").addEventListener("click", () => load(false));
   $("close").addEventListener("click", () => dismiss(true));
   $("into").addEventListener("click", () => {
