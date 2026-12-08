@@ -41,7 +41,8 @@ supplies an adapter, a script that calls `veoveoGallery` with:
 | `title` | The App's name |
 | `aspect` | The cards' shape, `4 / 3` by default |
 | `placeholder`, `remoteSearch`, `refresh` | The filter's words, whether the server filters by name, and whether to offer Refresh |
-| `list({at, search, cursor})` | A page: `items`, `next`, `trail` for where it is, `empty` for an empty one, and optionally `pictures`, what is ready of what is on it, each `{key, mediaType, data}`, none of which then costs another request |
+| `modes` | Optional `{value, label}` choices for the listing, with the first choice selected initially |
+| `list({at, search, cursor, mode})` | A page: `items`, `next`, `trail` for where it is, `empty` for an empty one, and optionally `pictures`, what is ready of what is on it, each `{key, mediaType, data}`, none of which then costs another request |
 | `thumbnail(item, size)` | `{mediaType, data}` from a tool of the server's own, with optional `status` and `reason` |
 | `thumbnails(items, size)` | Optional: in one request, a readiness result for each item. A result can carry `{mediaType, data}`, `{pending: true}`, or an explicit `status` of `pending`, `unavailable` or `error` with an optional `reason` |
 | `open(item)` | The URL `ui/open-link` opens |
@@ -52,6 +53,8 @@ supplies an adapter, a script that calls `veoveoGallery` with:
 
 An item is `{key, name, kind, about, fields, badge, group, folder, disabled, cover, into}`. `cover` is the items whose pictures show a folder, when the page already knows them. `into` is where an item's closer look can lead on to, as `Files`. `ui.kindOf(name, mediaType)` says what a file holds, by
 name and then by media type.
+An optional `preview: false` keeps the item's Open action and omits thumbnail
+requests. The item can supply a short `previewNote` for its detail view.
 
 `about` is one short fact for its card, such as its size. `fields` is the record the server holds of an item, and the closer look shows it
 as it is: each value under its own name, a nested one under a dotted name such as `provenance.actingServer`. A gallery never composes a

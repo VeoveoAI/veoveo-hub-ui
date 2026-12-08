@@ -3,8 +3,8 @@
 // here is a stranger's text, so it only ever reaches the page as text.
 //
 //   veoveoGallery((ui) => ({
-//     title, aspect, placeholder, remoteSearch, refresh,
-//     list: async ({ at, search, cursor }) => ({ items, next, trail, empty, pictures }), // pictures: what is ready, each { key, mediaType, data }
+//     title, aspect, placeholder, remoteSearch, refresh, modes,
+//     list: async ({ at, search, cursor, mode }) => ({ items, next, trail, empty, pictures }), // pictures: what is ready, each { key, mediaType, data }
 //     thumbnail: async (item, size) => ({ mediaType, data, status, reason }),
 //     thumbnails: async (items, size) => [{ mediaType, data, status, reason }], // cache readiness
 //     open: (item) => url,
@@ -94,6 +94,14 @@ const veoveoGallery = (configure) => {
     $("search").setAttribute("aria-label", config.placeholder);
   }
   $("refresh").hidden = !config.refresh;
+  const modes = $("mode");
+  for (const { value, label } of config.modes || []) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    modes.append(option);
+  }
+  modes.hidden = modes.options.length < 2;
 
   // What is showing.
   let at = null;
@@ -305,6 +313,7 @@ const veoveoGallery = (configure) => {
     const facts = document.createElement("span");
     facts.className = "about";
     facts.textContent = item.about || " ";
+    facts.title = item.about || "";
     button.append(thumb, title, facts);
     if (item.disabled) return button;
     const observe = (paint, once = false) => {
@@ -324,7 +333,7 @@ const veoveoGallery = (configure) => {
     } else {
       cardsByKey.set(item.key, button);
       button.addEventListener("click", () => look(item, { write: true, opener: button }));
-      observe((needed) => fillPicture(thumb, item, needed));
+      if (item.preview !== false) observe((needed) => fillPicture(thumb, item, needed));
     }
     return button;
   };
@@ -493,7 +502,7 @@ const veoveoGallery = (configure) => {
     const mine = ++loads;
     try {
       const search = config.remoteSearch ? $("search").value.trim() : "";
-      const page = await config.list({ at, search, cursor });
+      const page = await config.list({ at, search, cursor, mode: modes.value });
       if (mine !== loads) return;
       for (const picture of page.pictures || []) keepPicture(pictureKey(picture, "small"), pictureState(picture));
       items = fresh ? page.items : [...items, ...page.items];
@@ -625,6 +634,11 @@ const veoveoGallery = (configure) => {
       $("stage-icon").innerHTML = icon(item.kind);
     }
     if (opening) $("look").showModal();
+    if (item.preview === false) {
+      showDrawing(false);
+      stageNotice(item.previewNote || "No preview available.");
+      return;
+    }
     const known = large || (small?.reason ? small : null);
     showDrawing(!known);
     stageNotice(initial || known ? "" : "Loading preview…");
@@ -694,6 +708,7 @@ const veoveoGallery = (configure) => {
     }
   });
   $("again").addEventListener("click", () => retryListing?.());
+  modes.addEventListener("change", () => load(true));
   $("refresh").addEventListener("click", () => { revalidatePictures(); void load(true); });
   $("more").addEventListener("click", () => load(false));
   $("close").addEventListener("click", () => dismiss(true));

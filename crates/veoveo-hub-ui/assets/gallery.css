@@ -34,6 +34,7 @@ main { padding: 16px; display: grid; gap: 14px; max-width: 1680px; margin: 0 aut
 .crumbs .sep { color: var(--muted); opacity: .6; }
 .search { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 6px 10px; width: 200px; max-width: 100%; }
 .search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mode { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--bg); color: var(--fg); font: inherit; }
 .switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .switch button { background: none; border: 0; padding: 5px 8px; cursor: pointer; color: var(--muted); display: grid; place-items: center; }
 .switch button[aria-pressed="true"] { background: var(--soft); color: var(--fg); }
