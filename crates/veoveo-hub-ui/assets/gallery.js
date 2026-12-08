@@ -4,7 +4,7 @@
 //
 //   veoveoGallery((ui) => ({
 //     title, aspect, placeholder, remoteSearch, refresh, modes,
-//     list: async ({ at, search, cursor, mode }) => ({ items, next, trail, empty, pictures }), // pictures: what is ready, each { key, mediaType, data }
+//     list: async ({ at, search, cursor, mode }) => ({ items, next, trail, empty, pictures, recheckAfter }),
 //     thumbnail: async (item, size) => ({ mediaType, data, status, reason }),
 //     thumbnails: async (items, size) => [{ mediaType, data, status, reason }], // cache readiness
 //     open: (item) => url,
@@ -332,8 +332,10 @@ const veoveoGallery = (configure) => {
       else if (config.covers) observe((needed) => askCover({ item, thumb, needed }), true);
     } else {
       cardsByKey.set(item.key, button);
+      button._item = item;
       button.addEventListener("click", () => look(item, { write: true, opener: button }));
-      if (item.preview !== false) observe((needed) => fillPicture(thumb, item, needed));
+      if (item.preview !== false && !item.deferPreview) observe((needed) => fillPicture(thumb, item, needed));
+      if (item.deferPreview) thumb.classList.add("drawing");
     }
     return button;
   };
@@ -436,11 +438,12 @@ const veoveoGallery = (configure) => {
     return cards;
   };
 
-  const draw = () => {
+  const draw = (reuse = false) => {
     const visible = showing(items);
     // Folders first, as a listing has them, and only files take a closer look.
     shown = visible.filter((item) => !item.folder && !item.disabled);
     const holder = $("groups");
+    const previous = reuse ? new Map(cardsByKey) : null;
     holder.replaceChildren();
     watcher.disconnect();
     cardsByKey.clear();
@@ -452,7 +455,13 @@ const veoveoGallery = (configure) => {
     }
     for (const [name, inGroup] of groups) {
       const cards = grid();
-      cards.append(...inGroup.map(card));
+      cards.append(...inGroup.map((item) => {
+        const old = previous?.get(item.key);
+        if (!old || JSON.stringify(old._item) !== JSON.stringify(item)) return card(item);
+        cardsByKey.set(item.key, old);
+        if (old._onScreen) watcher.observe(old);
+        return old;
+      }));
       if (!name) {
         holder.append(cards);
         continue;
@@ -487,11 +496,73 @@ const veoveoGallery = (configure) => {
   }, { rootMargin: "600px" });
 
   let paging = false;
+  let pageCount = 0;
+  let recheckTimer = null;
+  let recheckDelay = null;
+  const listPage = (pageCursor) => config.list({
+    at, cursor: pageCursor, mode: modes.value,
+    search: config.remoteSearch ? $("search").value.trim() : "",
+  });
+  const rememberPictures = (page) => {
+    for (const picture of page.pictures || []) {
+      keepPicture(pictureKey(picture, "small"), pictureState(picture));
+    }
+  };
+  const scheduleRecheck = (delay) => {
+    clearTimeout(recheckTimer);
+    recheckDelay = delay;
+    if (delay > 0) recheckTimer = setTimeout(() => recheckListing(delay), delay);
+  };
+  const recheckListing = async (delay) => {
+    if (document.hidden || paging) return scheduleRecheck(delay);
+    const mine = loads;
+    const pages = [];
+    let next = null;
+    try {
+      for (let number = 0; number < pageCount; number += 1) {
+        const page = await listPage(next);
+        if (mine !== loads) return;
+        pages.push(page);
+        next = page.next || null;
+        if (!next) break;
+      }
+      if (!pages.length) return;
+    } catch {
+      if (mine === loads) scheduleRecheck(delay);
+      return;
+    }
+    const entries = new Map(pages.flatMap((page) => page.items.map((item) => [item.key, item])));
+    const before = [...cardsByKey].find(([key, node]) => entries.has(key) && node.getBoundingClientRect().bottom > 0);
+    const top = before?.[1].getBoundingClientRect().top;
+    const focused = document.activeElement?._item?.key;
+    const focusAfterClose = returnFocus?._item?.key;
+    pages.forEach(rememberPictures);
+    items = [...entries.values()];
+    pageCount = pages.length;
+    cursor = next;
+    trail = pages[0].trail || [];
+    emptyText = pages[0].empty || "";
+    $("more").hidden = !cursor;
+    $("more").textContent = "More";
+    drawCrumbs();
+    drawChips();
+    draw(true);
+    if (before) {
+      const anchor = cardsByKey.get(before[0]);
+      if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+    }
+    if (focused) cardsByKey.get(focused)?.focus({ preventScroll: true });
+    if (focusAfterClose) returnFocus = cardsByKey.get(focusAfterClose);
+    nextWatcher.unobserve($("more"));
+    if (cursor) nextWatcher.observe($("more"));
+    scheduleRecheck(pages[0].recheckAfter);
+  };
   const load = async (fresh) => {
     if (!fresh && (!cursor || paging)) return;
     paging = !fresh;
     $("more").disabled = paging;
     nextWatcher.unobserve($("more"));
+    clearTimeout(recheckTimer);
     if (fresh) {
       cursor = null;
       $("more").hidden = true;
@@ -501,10 +572,10 @@ const veoveoGallery = (configure) => {
     showNote("");
     const mine = ++loads;
     try {
-      const search = config.remoteSearch ? $("search").value.trim() : "";
-      const page = await config.list({ at, search, cursor, mode: modes.value });
+      const page = await listPage(cursor);
       if (mine !== loads) return;
-      for (const picture of page.pictures || []) keepPicture(pictureKey(picture, "small"), pictureState(picture));
+      rememberPictures(page);
+      pageCount = fresh ? 1 : pageCount + 1;
       items = fresh ? page.items : [...items, ...page.items];
       trail = page.trail || [];
       emptyText = page.empty || "";
@@ -521,6 +592,7 @@ const veoveoGallery = (configure) => {
       }
       // The next page, when the end of this one is already in sight.
       if (cursor) nextWatcher.observe($("more"));
+      scheduleRecheck(page.recheckAfter);
     } catch (error) {
       if (mine !== loads) return;
       if (fresh) {
@@ -531,6 +603,7 @@ const veoveoGallery = (configure) => {
       } else {
         $("more").textContent = "Retry next page";
         showNote(`The next page could not be read: ${error.message}`);
+        scheduleRecheck(recheckDelay);
       }
     } finally {
       if (mine === loads) {
