@@ -5,9 +5,11 @@
 //   veoveoGallery((ui) => ({
 //     title, aspect, placeholder, remoteSearch, refresh,
 //     list: async ({ at, search, cursor }) => ({ items, next, trail, empty, pictures }), // pictures: what is ready, each { key, mediaType, data }
-//     thumbnail: async (item, size) => ({ mediaType, data }),
-//     thumbnails: async (items, size) => [{ mediaType, data, pending }], // what is ready, by one request
+//     thumbnail: async (item, size) => ({ mediaType, data, status, reason }),
+//     thumbnails: async (items, size) => [{ mediaType, data, status, reason }], // cache readiness
 //     open: (item) => url,
+//     openLabel, related: (item) => ({ label, url }),
+//     location: { encode: (item) => args, key: (args) => itemKey, resolve: async (args) => item },
 //     enter: (item) => at,            // for an item with `folder`
 //     covers: async (items) => [[items]], // for items with `folder`: whose pictures show on each card
 //   }));
@@ -102,71 +104,119 @@ const veoveoGallery = (configure) => {
   let shown = [];
   let filter = "all";
   let rows = false;
-  let generation = 0;
   let loads = 0;
+  const cardsByKey = new Map();
 
-  // Pictures: only for what is on screen, at most AT_ONCE at a time, the newest asked first.
+  // Pictures: the newest visible work first, with one place reserved for the dialog.
   const pictures = new Map();
+  const drawing = new Map();
   const waiting = [];
   let running = 0;
   const pump = () => {
     while (running < AT_ONCE && waiting.length) {
-      const job = waiting.pop();
-      if (job.generation !== generation) continue;
+      const priority = waiting.findLastIndex((job) => job.selected);
+      if (priority < 0 && running >= AT_ONCE - 1) return;
+      const [job] = waiting.splice(priority < 0 ? -1 : priority, 1);
+      if (!job.needed()) {
+        job.resolve(null);
+        continue;
+      }
       running += 1;
-      job.run().catch(() => {}).finally(() => { running -= 1; pump(); });
+      job.run().then(job.resolve, job.reject).finally(() => { running -= 1; pump(); });
     }
   };
-  const inTurn = (run) => { waiting.push({ generation, run }); pump(); };
-  const pictureUrl = (answer) => (answer && answer.data && /^image\//.test(answer.mediaType || "") ? `data:${answer.mediaType};base64,${answer.data}` : null);
-  const picture = async (item, wanted = "small") => {
-    const key = `${wanted}\0${item.key}`;
-    if (pictures.has(key)) return pictures.get(key);
-    const url = pictureUrl(await config.thumbnail(item, wanted));
-    pictures.set(key, url);
-    return url;
+  const inTurn = (run, needed, selected = false) => new Promise((resolve, reject) => {
+    waiting.push({ run, needed, selected, resolve, reject });
+    pump();
+  });
+  const pictureKey = (item, wanted) => `${wanted}\0${item.key}`;
+  const pictureState = (answer) => {
+    if (answer?.data && /^image\//.test(answer.mediaType || "")) {
+      return { status: "ready", url: `data:${answer.mediaType};base64,${answer.data}` };
+    }
+    if (answer?.status === "error") return { status: "error" };
+    return { status: "unavailable", reason: answer?.reason };
+  };
+  const keepPicture = (key, state) => {
+    if (state.status !== "error") pictures.set(key, state);
+    return state;
+  };
+  const picture = (item, wanted, needed, selected) => {
+    const key = pictureKey(item, wanted);
+    if (pictures.has(key)) return Promise.resolve(pictures.get(key));
+    const existing = drawing.get(key);
+    if (existing) {
+      existing.waiters.push(needed);
+      return existing.attempt;
+    }
+    const waiters = [needed];
+    const attempt = inTurn(async () => {
+      try {
+        return keepPicture(key, pictureState(await config.thumbnail(item, wanted)));
+      } catch {
+        return { status: "error" };
+      }
+    }, () => waiters.some((waiting) => waiting()), selected);
+    drawing.set(key, { attempt, waiters });
+    void attempt.then(() => drawing.delete(key));
+    return attempt;
   };
   const gathering = (send) => {
     let asked = [];
     let timer = null;
     const flush = () => {
       timer = null;
-      const current = asked.filter((job) => job.generation === generation);
+      const current = asked.filter((job) => {
+        if (job.needed()) return true;
+        job.done?.(null);
+        return false;
+      });
       asked = [];
       for (let first = 0; first < current.length; first += TOGETHER) send(current.slice(first, first + TOGETHER));
     };
     return (job) => {
-      asked.push({ ...job, generation });
+      asked.push(job);
       timer ??= setTimeout(flush, GATHER_MS);
     };
   };
-  const drawnAlone = (item, done) => inTurn(() => picture(item).then(done, () => done(null)));
   // One request answers what is ready. A picture still to be drawn takes its own turn, so a slow
   // draw never holds up a screen.
-  const askReady = gathering((jobs) => inTurn(async () => {
-    const answers = await config.thumbnails(jobs.map((job) => job.item), "small").catch(() => []);
-    jobs.forEach(({ item, done }, index) => {
-      const answer = answers[index];
-      if (!answer || answer.pending) {
-        drawnAlone(item, done);
-        return;
+  const askReady = gathering((jobs) => {
+    const run = async () => {
+      const visible = jobs.filter(({ needed, done }) => {
+        if (needed()) return true;
+        done(null);
+        return false;
+      });
+      try {
+        const answers = await config.thumbnails(visible.map(({ item }) => item), "small");
+        visible.forEach(({ item, needed, done }, index) => {
+          const answer = answers[index];
+          if (!answer || answer.pending || answer.status === "pending") {
+            if (needed()) void picture(item, "small", needed, false).then(done);
+            else done(null);
+            return;
+          }
+          done(keepPicture(pictureKey(item, "small"), pictureState(answer)));
+        });
+      } catch {
+        visible.forEach(({ done }) => done({ status: "error" }));
       }
-      const url = pictureUrl(answer);
-      pictures.set(`small\0${item.key}`, url);
-      done(url);
+      return true;
+    };
+    void inTurn(run, () => jobs.some(({ needed }) => needed())).then((ran) => {
+      if (!ran) jobs.forEach(({ done }) => done(null));
     });
-  }));
-  const smallPicture = (item) => new Promise((done) => {
-    const known = pictures.get(`small\0${item.key}`);
-    if (known !== undefined) done(known);
-    else if (config.thumbnails) askReady({ item, done });
-    else drawnAlone(item, done);
   });
+  const smallPicture = (item, needed) => {
+    const known = pictures.get(pictureKey(item, "small"));
+    if (known) return Promise.resolve(known);
+    if (!config.thumbnails) return picture(item, "small", needed, false);
+    return new Promise((done) => askReady({ item, needed, done }));
+  };
   const watcher = new IntersectionObserver((seen) => {
     for (const { isIntersecting, target } of seen) {
-      if (!isIntersecting) continue;
-      watcher.unobserve(target);
-      target._onScreen?.();
+      target._onScreen?.(isIntersecting);
     }
   }, { rootMargin: "240px" });
   const place = (holder, url) => {
@@ -178,27 +228,32 @@ const veoveoGallery = (configure) => {
     holder.append(image);
   };
 
-  const fillPicture = async (thumb, item) => {
+  const fillPicture = async (thumb, item, needed) => {
+    if (thumb.classList.contains("has-picture") || thumb.classList.contains("drawing")) return;
     thumb.classList.add("drawing");
-    const url = await smallPicture(item);
-    if (url) {
-      place(thumb, url);
+    const result = await smallPicture(item, needed);
+    if (result?.url) {
+      place(thumb, result.url);
       thumb.classList.add("has-picture");
+      if (item.key === selected?.key && $("stage-image").hidden) showStagePicture(result.url);
     }
+    thumb.dataset.preview = result?.status || "";
+    thumb.title = result?.status === "error" ? "Preview temporarily unavailable"
+      : result?.status === "unavailable" ? previewReason(result.reason) : "";
     thumb.classList.remove("drawing");
   };
   // A card's cover is what the server says shows it, by one request for the screen. Its pictures
   // are asked for after that request's turn ends: a turn that waited for them would hold the place
   // they need. Each shows as it comes, so a picture still to be drawn hides none that is ready.
-  const showCover = (thumb, inside) => {
+  const showCover = (thumb, inside, needed) => {
     const mosaic = document.createElement("div");
     mosaic.className = "mosaic";
     let count = 0;
     inside.slice(0, 4).forEach(async (one) => {
-      const url = await smallPicture(one);
-      if (!url) return;
+      const result = await smallPicture(one, needed);
+      if (!result?.url) return;
       const cell = document.createElement("span");
-      place(cell, url);
+      place(cell, result.url);
       mosaic.append(cell);
       count += 1;
       mosaic.dataset.count = String(count);
@@ -208,12 +263,14 @@ const veoveoGallery = (configure) => {
       }
     });
   };
-  const askCover = gathering((jobs) => inTurn(async () => {
-    const answers = await config.covers(jobs.map((job) => job.item)).catch(() => []);
-    jobs.forEach(({ thumb }, index) => { showCover(thumb, answers[index] || []); });
-  }));
+  const askCover = gathering((jobs) => {
+    void inTurn(async () => {
+      const answers = await config.covers(jobs.map((job) => job.item)).catch(() => []);
+      jobs.forEach(({ thumb, needed }, index) => showCover(thumb, answers[index] || [], needed));
+    }, () => jobs.some(({ needed }) => needed()));
+  });
 
-  const card = (item, index) => {
+  const card = (item) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "card";
@@ -238,25 +295,36 @@ const veoveoGallery = (configure) => {
     facts.textContent = item.about || " ";
     button.append(thumb, title, facts);
     if (item.disabled) return button;
+    const observe = (paint, once = false) => {
+      let visible = false;
+      button._onScreen = (on) => {
+        visible = on;
+        if (!on) return;
+        if (once) watcher.unobserve(button);
+        paint(() => (once || visible) && button.isConnected);
+      };
+      watcher.observe(button);
+    };
     if (item.folder) {
       button.addEventListener("click", () => go(config.enter(item)));
-      if (item.cover) {
-        button._onScreen = () => showCover(thumb, item.cover);
-        watcher.observe(button);
-      } else if (config.covers) {
-        button._onScreen = () => askCover({ item, thumb });
-        watcher.observe(button);
-      }
+      if (item.cover) observe((needed) => showCover(thumb, item.cover, needed), true);
+      else if (config.covers) observe((needed) => askCover({ item, thumb, needed }), true);
     } else {
-      button.addEventListener("click", () => look(index));
-      button._onScreen = () => fillPicture(thumb, item);
-      watcher.observe(button);
+      cardsByKey.set(item.key, button);
+      button.addEventListener("click", () => look(item, { write: true, opener: button }));
+      observe((needed) => fillPicture(thumb, item, needed));
     }
     return button;
   };
 
   const showNote = (text) => { $("note").textContent = text; $("note").hidden = !text; };
-  const showProblem = (text) => { $("problem-text").textContent = text; $("problem").hidden = !text; };
+  let retryListing = null;
+  const showProblem = (text, retry = null) => {
+    $("problem-text").textContent = text;
+    $("problem").hidden = !text;
+    $("again").hidden = !retry;
+    retryListing = retry;
+  };
 
   const drawCrumbs = () => {
     const holder = $("crumbs");
@@ -319,8 +387,9 @@ const veoveoGallery = (configure) => {
     for (const item of showing(added)) {
       const looked = !item.folder && !item.disabled;
       if (looked) shown.push(item);
-      groupCards(item.group || "").append(card(item, looked ? shown.length - 1 : -1));
+      groupCards(item.group || "").append(card(item));
     }
+    updateSteps();
   };
   // The cards of a group, the newest group last, as `draw` leaves them.
   const groupCards = (name) => {
@@ -347,12 +416,13 @@ const veoveoGallery = (configure) => {
   };
 
   const draw = () => {
-    generation += 1;
     const visible = showing(items);
     // Folders first, as a listing has them, and only files take a closer look.
     shown = visible.filter((item) => !item.folder && !item.disabled);
     const holder = $("groups");
     holder.replaceChildren();
+    watcher.disconnect();
+    cardsByKey.clear();
     const groups = new Map();
     for (const item of visible) {
       const name = item.group || "";
@@ -361,7 +431,7 @@ const veoveoGallery = (configure) => {
     }
     for (const [name, inGroup] of groups) {
       const cards = grid();
-      cards.append(...inGroup.map((item) => card(item, shown.indexOf(item))));
+      cards.append(...inGroup.map(card));
       if (!name) {
         holder.append(cards);
         continue;
@@ -375,6 +445,7 @@ const veoveoGallery = (configure) => {
     }
     if (visible.length) showNote("");
     else showNote(items.length ? "Nothing here matches." : emptyText || "Nothing here yet.");
+    updateSteps();
   };
 
   const skeleton = () => {
@@ -386,31 +457,39 @@ const veoveoGallery = (configure) => {
       cards.append(piece);
     }
     $("groups").replaceChildren(cards);
+    watcher.disconnect();
+    cardsByKey.clear();
   };
 
   const nextWatcher = new IntersectionObserver((seen) => {
     if (seen.some(({ isIntersecting }) => isIntersecting) && cursor) load(false);
   }, { rootMargin: "600px" });
 
+  let paging = false;
   const load = async (fresh) => {
+    if (!fresh && (!cursor || paging)) return;
+    paging = !fresh;
+    $("more").disabled = paging;
+    nextWatcher.unobserve($("more"));
     if (fresh) {
       cursor = null;
+      $("more").hidden = true;
       skeleton();
     }
     showProblem("");
     showNote("");
-    if (fresh) generation += 1;
     const mine = ++loads;
     try {
       const search = config.remoteSearch ? $("search").value.trim() : "";
       const page = await config.list({ at, search, cursor });
       if (mine !== loads) return;
-      for (const picture of page.pictures || []) pictures.set(`small\0${picture.key}`, pictureUrl(picture));
+      for (const picture of page.pictures || []) keepPicture(pictureKey(picture, "small"), pictureState(picture));
       items = fresh ? page.items : [...items, ...page.items];
       trail = page.trail || [];
       emptyText = page.empty || "";
       cursor = page.next || null;
       $("more").hidden = !cursor;
+      $("more").textContent = "More";
       if (fresh) {
         drawCrumbs();
         drawChips();
@@ -420,13 +499,23 @@ const veoveoGallery = (configure) => {
         drawMore(page.items);
       }
       // The next page, when the end of this one is already in sight.
-      nextWatcher.unobserve($("more"));
       if (cursor) nextWatcher.observe($("more"));
     } catch (error) {
       if (mine !== loads) return;
-      $("groups").replaceChildren();
-      if (fresh) items = [];
-      showProblem(`This could not be read: ${error.message}`);
+      if (fresh) {
+        $("groups").replaceChildren();
+        items = [];
+        shown = [];
+        showProblem(`This could not be read: ${error.message}`, () => load(true));
+      } else {
+        $("more").textContent = "Retry next page";
+        showNote(`The next page could not be read: ${error.message}`);
+      }
+    } finally {
+      if (mine === loads) {
+        paging = false;
+        $("more").disabled = false;
+      }
     }
   };
 
@@ -440,8 +529,40 @@ const veoveoGallery = (configure) => {
   ui.go = go;
 
   // A closer look.
-  let looking = -1;
+  let selected = null;
+  let returnFocus = null;
   let lookTurn = 0;
+  let locationTurn = 0;
+  let related = null;
+  const previewReason = (reason) => {
+    if (reason === "no_visible_geometry") return "This stage has no visible geometry.";
+    if (reason === "missing_dependencies") return "This stage has missing dependencies.";
+    return "No preview available.";
+  };
+  const stageNotice = (text, retry = false) => {
+    $("stage-say").textContent = text;
+    $("stage-say").hidden = !text;
+    $("retry-picture").hidden = !retry;
+  };
+  const locationNotice = (text) => {
+    $("location-problem").textContent = text;
+    $("location-problem").hidden = !text;
+  };
+  const lookingIndex = () => shown.findIndex((item) => item.key === selected?.key);
+  const updateSteps = () => {
+    const index = lookingIndex();
+    $("previous").disabled = index <= 0;
+    $("next").disabled = index < 0 || index === shown.length - 1;
+  };
+  const showStagePicture = (url) => {
+    $("stage-image").src = url;
+    $("stage-image").hidden = false;
+    $("stage-icon").replaceChildren();
+  };
+  const showDrawing = (active) => {
+    $("stage").classList.toggle("drawing", active);
+    $("stage").setAttribute("aria-busy", String(active));
+  };
   const drawFields = (item) => {
     const holder = $("look-fields");
     const rows = veoveoFieldRows(item.fields);
@@ -455,51 +576,96 @@ const veoveoGallery = (configure) => {
       holder.append(term, said);
     }
   };
-  const look = async (index) => {
-    const item = shown[index];
+  const updateLocation = (action, item) => {
+    if (!config.location || !veoveoApp.appLocation()) return;
+    const turn = locationTurn;
+    void veoveoApp.changeLocation(action, config.location.encode(item)).catch(() => {
+      if (turn === locationTurn) locationNotice("The browser address could not be updated.");
+    });
+  };
+  const look = async (item, { write = false, opener = null } = {}) => {
     if (!item) return;
-    looking = index;
+    const opening = !$("look").open;
+    if (opening) returnFocus = opener || cardsByKey.get(item.key);
+    selected = item;
     const turn = ++lookTurn;
+    locationNotice("");
+    if (write) {
+      locationTurn += 1;
+      updateLocation(opening ? "push" : "replace", item);
+    }
     $("look-title").textContent = item.name;
     drawFields(item);
     $("into").hidden = !item.into;
-    $("previous").disabled = index === 0;
-    $("next").disabled = index === shown.length - 1;
-    const image = $("stage-image");
-    const small = pictures.get(`small\0${item.key}`);
-    image.hidden = !small;
-    if (small) image.src = small;
-    $("stage-icon").innerHTML = small ? "" : icon(item.kind);
-    $("stage-say").hidden = true;
-    $("stage").classList.add("drawing");
-    if (!$("look").open) $("look").showModal();
+    related = config.related?.(item) || null;
+    $("related").textContent = related?.label || "";
+    $("related").hidden = !related;
+    $("open").textContent = (typeof config.openLabel === "function" ? config.openLabel(item) : config.openLabel) || "Open";
+    updateSteps();
+    const small = pictures.get(pictureKey(item, "small"));
+    const large = pictures.get(pictureKey(item, "large"));
+    const initial = large?.url || small?.url;
+    if (initial) showStagePicture(initial);
+    else {
+      $("stage-image").hidden = true;
+      $("stage-image").removeAttribute("src");
+      $("stage-icon").innerHTML = icon(item.kind);
+    }
+    if (opening) $("look").showModal();
+    const known = large || (small?.reason ? small : null);
+    showDrawing(!known);
+    stageNotice(initial || known ? "" : "Loading preview…");
+    const result = known || await picture(item, "large", () => turn === lookTurn, true);
+    if (turn !== lookTurn) return;
+    showDrawing(false);
+    if (result?.url) showStagePicture(result.url);
+    if (result?.status === "error") stageNotice("The preview could not be loaded.", true);
+    else stageNotice($("stage-image").hidden ? previewReason(result?.reason) : "");
+  };
+  const dismiss = (write) => {
+    const item = selected;
+    locationTurn += 1;
+    lookTurn += 1;
+    selected = null;
+    if ($("look").open) $("look").close();
+    if (write && item) updateLocation("close", item);
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    returnFocus = null;
+  };
+  const restoreLocation = async (args) => {
+    const turn = ++locationTurn;
+    locationNotice("");
+    const key = config.location.key(args);
+    if (!key) {
+      if (selected) dismiss(false);
+      return;
+    }
+    if (selected?.key === key) return;
     try {
-      const url = await picture(item, "large");
-      if (turn !== lookTurn) return;
-      if (url) {
-        image.src = url;
-        image.hidden = false;
-        $("stage-icon").innerHTML = "";
-      } else if (!small) {
-        $("stage-say").textContent = "There is no picture of this. Open it to see it.";
-        $("stage-say").hidden = false;
+      const item = shown.find((one) => one.key === key) || await config.location.resolve(args);
+      if (turn !== locationTurn || selected?.key === key) return;
+      if (item?.key === key) await look(item);
+      else {
+        dismiss(false);
+        locationNotice("This preview is unavailable.");
       }
-    } catch (error) {
-      if (turn !== lookTurn) return;
-      $("stage-say").textContent = `The picture could not be read: ${error.message}`;
-      $("stage-say").hidden = false;
-    } finally {
-      if (turn === lookTurn) $("stage").classList.remove("drawing");
+    } catch {
+      if (turn !== locationTurn) return;
+      dismiss(false);
+      locationNotice("This preview could not be opened.");
     }
   };
-  const openLooked = async () => {
-    const item = shown[looking];
-    if (!item) return;
+  const step = (direction) => {
+    const index = lookingIndex();
+    if (index >= 0) void look(shown[index + direction], { write: true });
+  };
+  const openLink = async (url) => {
+    if (!url) return;
+    const turn = lookTurn;
     try {
-      await veoveoApp.openLink(config.open(item));
+      await veoveoApp.openLink(url);
     } catch (error) {
-      $("stage-say").textContent = `This could not be opened: ${error.message}`;
-      $("stage-say").hidden = false;
+      if (turn === lookTurn) stageNotice(`This could not be opened: ${error.message}`);
     }
   };
 
@@ -514,23 +680,26 @@ const veoveoGallery = (configure) => {
       draw();
     }
   });
-  $("again").addEventListener("click", () => load(true));
+  $("again").addEventListener("click", () => retryListing?.());
   $("refresh").addEventListener("click", () => load(true));
   $("more").addEventListener("click", () => load(false));
-  $("close").addEventListener("click", () => $("look").close());
+  $("close").addEventListener("click", () => dismiss(true));
   $("into").addEventListener("click", () => {
-    const item = shown[looking];
-    $("look").close();
-    if (item && item.into) go(item.into);
+    const item = selected;
+    dismiss(true);
+    if (item?.into) go(item.into);
   });
-  $("open").addEventListener("click", openLooked);
-  $("previous").addEventListener("click", () => look(looking - 1));
-  $("next").addEventListener("click", () => look(looking + 1));
+  $("open").addEventListener("click", () => { if (selected) void openLink(config.open(selected)); });
+  $("related").addEventListener("click", () => openLink(related?.url));
+  $("retry-picture").addEventListener("click", () => look(selected));
+  $("previous").addEventListener("click", () => step(-1));
+  $("next").addEventListener("click", () => step(1));
   $("look").addEventListener("keydown", (event) => {
-    if (event.key === "ArrowLeft" && looking > 0) look(looking - 1);
-    if (event.key === "ArrowRight" && looking < shown.length - 1) look(looking + 1);
+    if (event.key === "ArrowLeft") step(-1);
+    if (event.key === "ArrowRight") step(1);
   });
-  $("look").addEventListener("click", (event) => { if (event.target === $("look")) $("look").close(); });
+  $("look").addEventListener("cancel", (event) => { event.preventDefault(); dismiss(true); });
+  $("look").addEventListener("click", (event) => { if (event.target === $("look")) dismiss(true); });
   const showAs = (asRows) => {
     rows = asRows;
     document.querySelectorAll("#groups .grid").forEach((cards) => cards.classList.toggle("rows", rows));
@@ -540,6 +709,12 @@ const veoveoGallery = (configure) => {
   $("as-grid").addEventListener("click", () => showAs(false));
   $("as-rows").addEventListener("click", () => showAs(true));
 
+  let connected = false;
+  let initialLocation = null;
+  if (config.location) veoveoApp.onToolInput((args) => {
+    if (connected) void restoreLocation(args);
+    else initialLocation = args;
+  });
   (async () => {
     drawCrumbs();
     try {
@@ -548,6 +723,8 @@ const veoveoGallery = (configure) => {
       showProblem(`This could not connect to its host: ${error.message}`);
       return;
     }
+    connected = true;
+    if (initialLocation) void restoreLocation(initialLocation);
     await load(true);
   })();
 };

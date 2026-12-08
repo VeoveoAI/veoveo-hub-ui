@@ -42,9 +42,11 @@ supplies an adapter, a script that calls `veoveoGallery` with:
 | `aspect` | The cards' shape, `4 / 3` by default |
 | `placeholder`, `remoteSearch`, `refresh` | The filter's words, whether the server filters by name, and whether to offer Refresh |
 | `list({at, search, cursor})` | A page: `items`, `next`, `trail` for where it is, `empty` for an empty one, and optionally `pictures`, what is ready of what is on it, each `{key, mediaType, data}`, none of which then costs another request |
-| `thumbnail(item, size)` | `{mediaType, data}` from a tool of the server's own |
-| `thumbnails(items, size)` | Optional: by one request, an answer for each item, `{mediaType, data}` for what is ready, nothing when there is no picture, or `{pending: true}` for one that `thumbnail` can still draw |
+| `thumbnail(item, size)` | `{mediaType, data}` from a tool of the server's own, with optional `status` and `reason` |
+| `thumbnails(items, size)` | Optional: in one request, a readiness result for each item. A result can carry `{mediaType, data}`, `{pending: true}`, or an explicit `status` of `pending`, `unavailable` or `error` with an optional `reason` |
 | `open(item)` | The URL `ui/open-link` opens |
+| `openLabel`, `related(item)` | Optional: a label or function of the item for Open, and an additional `{label, url}` destination |
+| `location` | Optional: `encode(item)` returns the preview's query arguments, `key(arguments)` validates and identifies the item, and `resolve(arguments)` reads the exact item when the gallery does not hold it |
 | `enter(item)` | For an item with `folder`: where it leads |
 | `covers(items)` | Optional, for items with `folder` and no `cover`: by one request, the items whose pictures show on each card. The server decides them; the page never searches |
 
@@ -55,15 +57,32 @@ name and then by media type.
 as it is: each value under its own name, a nested one under a dotted name such as `provenance.actingServer`. A gallery never composes a
 record into a sentence, and adds nothing to what the record says.
 
-The next page loads as the end of the list comes near, and joins what is showing, so what is on screen stays as it is however long the list. Pictures that came with a page show at once. The others load as cards come on screen. What comes on screen together is asked for together, at most 24 to a request, so a screen of
-pictures that are ready costs one request; each one still to be drawn then takes its own. Requests run six at a time, the newest first,
-and pictures are kept for as long as the page is open. A card shows its kind's icon until its picture comes, and goes on showing it when
-there is none.
+The next page loads as the end of the list comes near and joins what is showing.
+A failed next page leaves those cards in place and offers a retry at the same
+cursor. Pictures that come with a page show at once. Cards entering the visible
+area ask for ready pictures in batches of up to 24. A pending result schedules a
+draw only while the card is still needed. The selected item takes priority and
+shows its small picture while the larger one loads. Pictures are kept by size
+and revision-aware item identity within the current document. A failed request
+remains retryable. Cards and their dialog distinguish loading, an available
+picture, a known absence of a preview and a temporary failure. An explanation
+such as absence of visible geometry comes from the source. Model and scene
+cards fit the whole picture inside their frame.
 
 An adapter's `ui.go(at)` moves the gallery to a place it would list, for a server whose page holds a gallery beside something else.
 
 Every name is a stranger's text, so it reaches the page only as text. A picture reaches it only as a `data:image/` URL.
 
-## Limits
+## Preview locations
 
-The host navigates its own page for `ui/open-link`, so coming back starts a gallery over.
+An adapter can encode an item's identity into query arguments and resolve those
+arguments through its server, including for items outside the loaded pages. The
+gallery consumes the host's initial tool input and subsequent history changes.
+On hosts advertising `ai.veoveo/app-location`, opening a preview adds a browser
+history entry and Previous or Next updates that entry. Back and Close restore
+the gallery's filter, display mode, scroll position and focused card. Forward
+and a pasted link select the same item. A URL contains stable source identities.
+Images and credentials stay out of history. The adapter supplies the precise
+Open label and may offer a separate destination for related files. The full
+viewer and other Apps open through `ui/open-link`. Hosts using only the regular
+MCP Apps bridge still support the in-frame dialog.

@@ -53,10 +53,16 @@ main { padding: 16px; display: grid; gap: 14px; max-width: 1680px; margin: 0 aut
 .thumb .icon { width: 44px; height: 44px; color: var(--muted); opacity: .75; }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .2s; }
 .thumb img.ready { opacity: 1; }
-.card[data-kind="image"] .thumb img, .card[data-kind="video"] .thumb img, .card[data-kind="scene"] .thumb img { object-fit: cover; }
+.card[data-kind="image"] .thumb img, .card[data-kind="video"] .thumb img { object-fit: cover; }
 .card[data-kind="document"] .thumb { background: color-mix(in srgb, var(--soft) 70%, var(--fg) 8%); }
 .card[data-kind="document"] .thumb img { padding: 8px; filter: drop-shadow(0 1px 3px rgb(0 0 0 / .25)); }
 .thumb.has-picture .icon { visibility: hidden; }
+.card[data-kind="scene"] .thumb[data-preview="unavailable"]::before,
+.card[data-kind="scene"] .thumb[data-preview="error"]::before {
+  content: "No preview"; position: absolute; inset: auto 8px 8px; text-align: center; font-size: 11px; color: var(--muted);
+}
+.card[data-kind="scene"] .thumb[data-preview="error"]::before { content: "Preview unavailable"; }
+.grid.rows .thumb[data-preview]::before { display: none; }
 .thumb.drawing::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .16) 50%, transparent 70%); background-size: 220% 100%; animation: sweep 1.3s linear infinite; }
 @keyframes sweep { from { background-position: 180% 0; } to { background-position: -60% 0; } }
 .mosaic { position: absolute; inset: 0; display: grid; gap: 2px; background: var(--line); }
@@ -95,7 +101,9 @@ dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; }
 .fields dt { color: #aab0ba; }
 .fields dd { margin: 0; overflow-wrap: anywhere; }
 .stage .icon { width: 72px; height: 72px; opacity: .6; }
-.stage .say { position: absolute; bottom: 12px; left: 0; right: 0; text-align: center; color: #aab0ba; font-size: 13px; }
+.stage-feedback { position: absolute; bottom: 12px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; color: #d7dbe2; font-size: 13px; pointer-events: none; }
+.stage-feedback > :not([hidden]) { padding: 4px 8px; border-radius: 6px; background: rgb(13 15 19 / .88); }
+.stage-feedback button { border: 1px solid #59616f; cursor: pointer; pointer-events: auto; }
 .stage.drawing::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, transparent, #7aa2ff, transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: slide 1.1s ease-in-out infinite; }
 @keyframes slide { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 .step { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgb(255 255 255 / .1); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }

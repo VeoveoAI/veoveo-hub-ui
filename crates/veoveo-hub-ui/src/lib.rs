@@ -148,6 +148,47 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_retains_tool_input_and_sends_negotiated_location_changes() {
+        let script = format!(
+            r#"
+            let receive;
+            let sent = [];
+            let parent = {{ postMessage: (message) => sent.push(message) }};
+            globalThis.window = {{ parent, addEventListener: (_, callback) => {{ receive = callback; }} }};
+            globalThis.document = {{ body: {{}} }};
+            globalThis.ResizeObserver = class {{ observe() {{}} }};
+            const deliver = (message) => receive({{ source: parent, data: {{ jsonrpc: "2.0", ...message }} }});
+            {APP_SCRIPT}
+            (async () => {{
+              deliver({{ method: "ui/notifications/tool-input", params: {{ arguments: {{ previewPath: "root/a.usda" }} }} }});
+              const restored = [];
+              veoveoApp.onToolInput((args) => restored.push(args));
+              const ready = veoveoApp.connect("Gallery");
+              deliver({{ id: sent[0].id, result: {{ hostCapabilities: {{ experimental: {{ "ai.veoveo/app-location": {{}} }} }} }} }});
+              await ready;
+              if (!veoveoApp.appLocation()) throw Error("the host capability was lost");
+              const changed = veoveoApp.changeLocation("replace", {{ previewPath: "root/b.usda" }});
+              const change = sent.at(-1);
+              deliver({{ id: change.id, result: {{}} }});
+              await changed;
+              deliver({{ method: "ui/notifications/tool-input", params: {{ arguments: {{}} }} }});
+              console.log(JSON.stringify([restored, change.method, change.params]));
+            }})().catch((error) => {{ console.error(error); process.exitCode = 1; }});
+            "#
+        );
+        let ran = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).trim(),
+            r#"[[{"previewPath":"root/a.usda"},{}],"ai.veoveo/app-location",{"action":"replace","arguments":{"previewPath":"root/b.usda"}}]"#
+        );
+    }
+
+    #[test]
     fn a_record_is_shown_as_it_is_under_its_own_names() {
         let script = format!(
             "{GALLERY_SCRIPT}\nconsole.log(JSON.stringify(veoveoFieldRows({{

@@ -9,6 +9,7 @@
     </div>
   </div>
   <div class="chips" id="chips" role="group" aria-label="Show only" hidden></div>
+  <div class="problem" id="location-problem" role="status" hidden></div>
   <div class="problem" id="problem" hidden><span id="problem-text"></span><button id="again" type="button">Try again</button></div>
   <div id="groups"></div>
   <div class="note" id="note" hidden></div>
@@ -18,7 +19,10 @@
   <div class="stage" id="stage">
     <span id="stage-icon"></span>
     <img id="stage-image" alt="" hidden>
-    <div class="say" id="stage-say" hidden></div>
+    <div class="stage-feedback">
+      <span id="stage-say" role="status" hidden></span>
+      <button id="retry-picture" type="button" hidden>Retry preview</button>
+    </div>
     <button class="step" id="previous" type="button" aria-label="Previous">&#8249;</button>
     <button class="step" id="next" type="button" aria-label="Next">&#8250;</button>
   </div>
@@ -26,6 +30,7 @@
   <div class="facts">
     <div class="what"><div class="title" id="look-title"></div></div>
     <button id="into" type="button" hidden>Files</button>
+    <button id="related" type="button" hidden></button>
     <button id="close" type="button">Close</button>
     <button id="open" type="button">Open</button>
   </div>
