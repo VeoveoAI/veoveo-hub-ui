@@ -55,8 +55,9 @@ An item is `{key, name, kind, about, fields, badge, group, folder, disabled, cov
 name and then by media type.
 An optional `preview: false` keeps the item's Open action and omits thumbnail
 requests. The item can supply a short `previewNote` for its detail view.
-`deferPreview` holds background thumbnail requests during a temporary catalog
-check. Opening the item still requests its preview.
+`deferPreview` holds background thumbnail draws during a temporary catalog
+check. An already kept picture can still appear on a provisional card. Opening
+the item requests its preview.
 
 `about` is one short fact for its card, such as its size. `fields` is the record the server holds of an item, and the closer look shows it
 as it is: each value under its own name, a nested one under a dotted name such as `provenance.actingServer`. A gallery never composes a
@@ -65,11 +66,13 @@ record into a sentence, and adds nothing to what the record says.
 The next page loads as the end of the list comes near and joins what is showing.
 A failed next page leaves those cards in place and offers a retry at the same
 cursor. Pictures that come with a page show at once. Cards entering the visible
-area ask for ready pictures in batches of up to 24. A pending result schedules a
-draw only while the card is still needed. The selected item takes priority and
-shows its small picture while the larger one loads. Pictures are kept by size
-and revision-aware item identity within the current document. A failed request
-remains retryable. Cards and their dialog distinguish loading, an available
+area ask for ready pictures in batches of up to 24, starting with the viewport
+before nearby cards. Ready checks and the selected preview have reserved
+capacity when background draws are busy. A pending result schedules a draw
+while the card is still needed. The selected item shows its small picture
+while the larger one loads. Pictures are kept by size and revision-aware item
+identity within the current document. Visible cards retry a temporary request
+failure within a small fixed budget. Cards and their dialog distinguish loading, an available
 picture, a known absence of a preview and a temporary failure. A listing
 recheck updates the pages already read and retains the dialog, unchanged cards
 and the position of a visible card. Refresh and

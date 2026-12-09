@@ -126,6 +126,45 @@ mod tests {
     }
 
     #[test]
+    fn ready_viewport_cards_and_selection_have_capacity_while_cold_draws_wait() {
+        let script = [
+            GALLERY_SCRIPT,
+            r#"
+            const assert = require("node:assert/strict");
+            const schedule = veoveoGalleryPictureQueue();
+            const started = [];
+            const release = new Map();
+            const submit = (name, lane, visible = false, needed = true) => {
+              void schedule(() => new Promise((done) => {
+                started.push(name);
+                release.set(name, done);
+              }), () => needed, lane, () => visible);
+            };
+            for (let i = 0; i < 6; i++) submit("draw-" + i, "draw");
+            submit("first", "ready");
+            submit("second", "ready");
+            submit("selected", "selected");
+            submit("viewport", "ready", true);
+            submit("nearby", "ready");
+            submit("gone", "ready", true, false);
+            assert.deepEqual(started, ["draw-0", "draw-1", "draw-2", "first", "second", "selected"]);
+            release.get("first")();
+            setImmediate(() => {
+              assert.equal(started.at(-1), "viewport");
+              assert.equal(started.includes("gone"), false);
+            });
+            "#,
+        ]
+        .join("\n");
+        let ran = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
     fn the_scripts_parse() {
         let folder = tempfile_dir();
         let path = folder.join("page.js");

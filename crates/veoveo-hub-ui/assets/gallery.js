@@ -32,9 +32,37 @@ const veoveoFieldRows = (record, within = "") => Object.entries(record || {}).fl
   return [[path, String(value)]];
 });
 
+// Keep capacity for a selected preview and for readiness checks while cold pictures draw.
+const veoveoGalleryPictureQueue = () => {
+  const waiting = [];
+  const running = { selected: 0, ready: 0, draw: 0 };
+  const pump = () => {
+    while (running.selected + running.ready + running.draw < 6 && waiting.length) {
+      const preferred = waiting.findLastIndex((job) => job.lane === "selected");
+      const visible = running.ready < 2
+        ? waiting.findLastIndex((job) => job.lane === "ready" && job.inViewport()) : -1;
+      const ready = running.ready < 2 ? waiting.findLastIndex((job) => job.lane === "ready") : -1;
+      const draw = running.draw < 3 ? waiting.findLastIndex((job) => job.lane === "draw") : -1;
+      const next = [preferred, visible, ready, draw].find((index) => index >= 0);
+      if (next === undefined) return;
+      const [job] = waiting.splice(next, 1);
+      if (!job.needed()) {
+        job.resolve(null);
+        continue;
+      }
+      running[job.lane] += 1;
+      job.run().then(job.resolve, job.reject).finally(() => { running[job.lane] -= 1; pump(); });
+    }
+  };
+  return (run, needed, lane = "draw", inViewport = () => false) => new Promise((resolve, reject) => {
+    waiting.push({ run, needed, lane, inViewport, resolve, reject });
+    pump();
+  });
+};
+
 const veoveoGallery = (configure) => {
   const PICTURE_TIMEOUT = 240000;
-  const AT_ONCE = 6;
+  const PICTURE_RETRIES = [500, 1500];
   // What the cards coming on screen ask for gathers this long, so a screenful is one request of
   // at most this many.
   const GATHER_MS = 30;
@@ -124,25 +152,7 @@ const veoveoGallery = (configure) => {
     pictures.clear();
     drawing.clear();
   };
-  const waiting = [];
-  let running = 0;
-  const pump = () => {
-    while (running < AT_ONCE && waiting.length) {
-      const priority = waiting.findLastIndex((job) => job.selected);
-      if (priority < 0 && running >= AT_ONCE - 1) return;
-      const [job] = waiting.splice(priority < 0 ? -1 : priority, 1);
-      if (!job.needed()) {
-        job.resolve(null);
-        continue;
-      }
-      running += 1;
-      job.run().then(job.resolve, job.reject).finally(() => { running -= 1; pump(); });
-    }
-  };
-  const inTurn = (run, needed, selected = false) => new Promise((resolve, reject) => {
-    waiting.push({ run, needed, selected, resolve, reject });
-    pump();
-  });
+  const inTurn = veoveoGalleryPictureQueue();
   const pictureKey = (item, wanted) => `${wanted}\0${item.key}`;
   const pictureState = (answer) => {
     if (answer?.data && /^image\//.test(answer.mediaType || "")) {
@@ -172,12 +182,12 @@ const veoveoGallery = (configure) => {
       } catch {
         return { status: "error" };
       }
-    }, () => version === pictureVersion && waiters.some((waiting) => waiting()), selected);
+    }, () => version === pictureVersion && waiters.some((waiting) => waiting()), selected ? "selected" : "draw");
     drawing.set(key, { attempt, waiters });
     void attempt.then(() => { if (drawing.get(key)?.attempt === attempt) drawing.delete(key); });
     return attempt;
   };
-  const gathering = (send) => {
+  const gathering = (send, viewportFirst = false) => {
     let asked = [];
     let timer = null;
     const flush = () => {
@@ -188,7 +198,13 @@ const veoveoGallery = (configure) => {
         return false;
       });
       asked = [];
-      for (let first = 0; first < current.length; first += TOGETHER) send(current.slice(first, first + TOGETHER));
+      const groups = viewportFirst ? [[], []] : [current];
+      if (viewportFirst) {
+        for (const job of current) groups[job.inViewport() ? 0 : 1].push(job);
+      }
+      for (const group of groups) {
+        for (let first = 0; first < group.length; first += TOGETHER) send(group.slice(first, first + TOGETHER));
+      }
     };
     return (job) => {
       asked.push(job);
@@ -206,14 +222,14 @@ const veoveoGallery = (configure) => {
       });
       try {
         const answers = await config.thumbnails(visible.map(({ item }) => item), "small");
-        visible.forEach(({ item, needed, done, version }, index) => {
+        visible.forEach(({ item, needed, mayDraw, done, version }, index) => {
           if (version !== pictureVersion) {
             done(null);
             return;
           }
           const answer = answers[index];
           if (!answer || answer.pending || answer.status === "pending") {
-            if (needed()) void picture(item, "small", needed, false).then(done);
+            if (needed() && mayDraw()) void picture(item, "small", needed, false).then(done);
             else done(null);
             return;
           }
@@ -224,43 +240,61 @@ const veoveoGallery = (configure) => {
       }
       return true;
     };
-    void inTurn(run, () => jobs.some(({ needed }) => needed())).then((ran) => {
+    void inTurn(run, () => jobs.some(({ needed }) => needed()), "ready",
+      () => jobs.some(({ inViewport }) => inViewport())).then((ran) => {
       if (!ran) jobs.forEach(({ done }) => done(null));
     });
-  });
-  const smallPicture = (item, needed) => {
+  }, true);
+  const smallPicture = (item, needed, inViewport = needed, mayDraw = () => !item.deferPreview) => {
     const known = pictures.get(pictureKey(item, "small"));
     if (known) return Promise.resolve(known);
-    if (!config.thumbnails) return picture(item, "small", needed, false);
-    return new Promise((done) => askReady({ item, needed, done, version: pictureVersion }));
+    if (!config.thumbnails) return mayDraw() ? picture(item, "small", needed, false) : Promise.resolve(null);
+    return new Promise((done) => askReady({ item, needed, mayDraw, inViewport, done, version: pictureVersion }));
   };
   const watcher = new IntersectionObserver((seen) => {
     for (const { isIntersecting, target } of seen) {
       target._onScreen?.(isIntersecting);
     }
   }, { rootMargin: "240px" });
-  const place = (holder, url) => {
+  const place = (holder, url, loaded = () => {}, failed = () => {}) => {
     const image = new Image();
     image.alt = "";
     image.decoding = "async";
-    image.addEventListener("load", () => image.classList.add("ready"), { once: true });
+    image.addEventListener("load", () => { image.classList.add("ready"); loaded(); }, { once: true });
+    image.addEventListener("error", () => { image.remove(); failed(); }, { once: true });
     image.src = url;
     holder.append(image);
   };
 
-  const fillPicture = async (thumb, item, needed) => {
+  const fillPicture = async (thumb, item, needed, inViewport, mayDraw, retry = 0) => {
     if (thumb.classList.contains("has-picture") || thumb.classList.contains("drawing")) return;
+    const version = pictureVersion;
+    const finish = (result) => {
+      thumb.classList.remove("drawing");
+      if (version !== pictureVersion || !thumb.isConnected) return;
+      thumb.dataset.preview = result?.status || "";
+      thumb.title = result?.status === "error" ? "Preview temporarily unavailable"
+        : result?.status === "unavailable" ? previewReason(result.reason) : "";
+      if (result?.status === "error" && retry < PICTURE_RETRIES.length) {
+        setTimeout(() => {
+          if (version === pictureVersion && needed()) void fillPicture(thumb, item, needed, inViewport, mayDraw, retry + 1);
+        }, PICTURE_RETRIES[retry]);
+      }
+    };
     thumb.classList.add("drawing");
-    const result = await smallPicture(item, needed);
-    if (result?.url) {
-      place(thumb, result.url);
-      thumb.classList.add("has-picture");
-      if (item.key === selected?.key && $("stage-image").hidden) showStagePicture(result.url);
-    }
-    thumb.dataset.preview = result?.status || "";
-    thumb.title = result?.status === "error" ? "Preview temporarily unavailable"
-      : result?.status === "unavailable" ? previewReason(result.reason) : "";
-    thumb.classList.remove("drawing");
+    const result = await smallPicture(item, needed, inViewport, mayDraw);
+    if (!result?.url || version !== pictureVersion || !thumb.isConnected) return finish(result);
+    place(thumb, result.url, () => {
+      if (version === pictureVersion && thumb.isConnected) {
+        thumb.classList.add("has-picture");
+        if (item.key === selected?.key && $("stage-image").hidden) showStagePicture(result.url);
+      }
+      finish(result);
+    }, () => {
+      const key = pictureKey(item, "small");
+      if (version === pictureVersion && pictures.get(key) === result) pictures.delete(key);
+      finish({ status: "error" });
+    });
   };
   // A card's cover is what the server says shows it, by one request for the screen. Its pictures
   // are asked for after that request's turn ends: a turn that waited for them would hold the place
@@ -322,7 +356,13 @@ const veoveoGallery = (configure) => {
         visible = on;
         if (!on) return;
         if (once) watcher.unobserve(button);
-        paint(() => (once || visible) && button.isConnected);
+        const needed = () => (once || visible) && button.isConnected;
+        const inViewport = () => {
+          if (!needed()) return false;
+          const { top, bottom } = button.getBoundingClientRect();
+          return bottom > 0 && top < window.innerHeight;
+        };
+        paint(needed, inViewport);
       };
       watcher.observe(button);
     };
@@ -333,9 +373,9 @@ const veoveoGallery = (configure) => {
     } else {
       cardsByKey.set(item.key, button);
       button._item = item;
-      button.addEventListener("click", () => look(item, { write: true, opener: button }));
-      if (item.preview !== false && !item.deferPreview) observe((needed) => fillPicture(thumb, item, needed));
-      if (item.deferPreview) thumb.classList.add("drawing");
+      button.addEventListener("click", () => look(button._item, { write: true, opener: button }));
+      if (item.preview !== false) observe((needed, inViewport) => fillPicture(
+        thumb, button._item, needed, inViewport, () => !button._item.deferPreview));
     }
     return button;
   };
@@ -457,7 +497,11 @@ const veoveoGallery = (configure) => {
       const cards = grid();
       cards.append(...inGroup.map((item) => {
         const old = previous?.get(item.key);
-        if (!old || JSON.stringify(old._item) !== JSON.stringify(item)) return card(item);
+        if (!old) return card(item);
+        const { deferPreview, ...itemFacts } = item;
+        const { deferPreview: oldDeferred, ...oldFacts } = old._item;
+        if (JSON.stringify(oldFacts) !== JSON.stringify(itemFacts)) return card(item);
+        old._item = item;
         cardsByKey.set(item.key, old);
         if (old._onScreen) watcher.observe(old);
         return old;
