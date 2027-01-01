@@ -47,7 +47,7 @@ supplies an adapter, a script that calls `veoveoGallery` with:
 | `thumbnails(items, size)` | Optional: in one request, a readiness result for each item. A result can carry `{mediaType, data}`, `{pending: true}`, or an explicit `status` of `pending`, `unavailable` or `error` with an optional `reason` |
 | `open(item)` | The URL `ui/open-link` opens |
 | `openLabel`, `related(item)` | Optional: a label or function of the item for Open, and an additional `{label, url}` destination |
-| `location` | Optional: `encode(item)` returns the preview's query arguments, `key(arguments)` validates and identifies the item, and `resolve(arguments)` reads the exact item when the gallery does not hold it |
+| `location` | Optional: `encode(item, action)` returns the preview's query arguments, `key(arguments)` validates and identifies the item, and `resolve(arguments)` reads the exact item on entry |
 | `enter(item)` | For an item with `folder`: where it leads |
 | `covers(items)` | Optional, for items with `folder` and no `cover`: by one request, the items whose pictures show on each card. The server decides them; the page never searches |
 
@@ -116,8 +116,12 @@ On hosts advertising `ai.veoveo/app-location`, opening a preview adds a browser
 history entry and Previous or Next updates that entry. Back and Close restore
 the underlying location. The adapter receives the history action with
 `encode(item, action)` so it can distinguish fields to preserve on Close.
-When that location is unchanged, the gallery retains
-the gallery's filter, display mode, scroll position and focused card. Forward
+An adapter can use `ui.showsPreview(arguments)` to keep the current grid
+when the requested key already has a card. Forward still resolves the
+exact item as the caller, including when the grid contains that key.
+Check both allowed and refused reads with a matching card in the grid.
+An unchanged location retains the filter, display mode, scroll position
+and focused card. Forward
 and a pasted link select the same item. A URL contains stable source identities.
 Images and credentials stay out of history. The adapter supplies the precise
 Open label and may offer a separate destination for related files. The full

@@ -724,6 +724,7 @@ const veoveoGallery = (configure) => {
     cursor = null;
     items = [];
     shown = [];
+    cardsByKey.clear();
     dismiss(false);
     locationNotice("");
     revalidatePictures();
@@ -738,6 +739,10 @@ const veoveoGallery = (configure) => {
   };
   ui.go = go;
   ui.leave = leave;
+  ui.showsPreview = (args) => {
+    const key = config.location?.key(args);
+    return Boolean(key && cardsByKey.has(key));
+  };
 
   // A closer look.
   let selected = null;
@@ -858,7 +863,7 @@ const veoveoGallery = (configure) => {
     }
     if (selected?.key === key) return;
     try {
-      const item = shown.find((one) => one.key === key) || await config.location.resolve(args);
+      const item = await config.location.resolve(args);
       if (turn !== locationTurn || selected?.key === key) return;
       if (item?.key === key) await look(item);
       else {

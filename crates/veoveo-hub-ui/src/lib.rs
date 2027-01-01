@@ -187,6 +187,7 @@ mod tests {
             const assert = require("node:assert/strict");
             let loads = 1, items = [1], shown = [1], cursor = "next", at, filter, pending;
             const ui = {}, noop = () => {}, $ = () => ({}), nextWatcher = {unobserve:noop};
+            const cardsByKey = new Map();
             const recheckTimer = null, typing = null, revalidatePictures = noop, locationNotice = noop;
             const events = [], look = item => events.push(item.key), load = () => events.push(at);
             const updateLocation = () => events.push("history");
@@ -204,6 +205,14 @@ mod tests {
               }
               assert.equal(cursor, null);
               assert.deepEqual(shown, []);
+              assert.deepEqual(events, ["new"]);
+              shown = [{key:"fresh"}];
+              cardsByKey.set("fresh", {});
+              assert.ok(ui.showsPreview("fresh"));
+              assert.ok(!ui.showsPreview("other"));
+              const refused = restoreLocation("fresh");
+              pending(null);
+              await refused;
               assert.deepEqual(events, ["new"]);
               const fresh = restoreLocation("fresh");
               pending({key:"fresh"});
