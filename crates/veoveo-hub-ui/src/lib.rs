@@ -135,7 +135,7 @@ mod tests {
             const document = {hidden:false}, $ = () => ({}), noop = () => {};
             const nextWatcher = {unobserve:noop}, recheckTimer = null, recheckDelay = null;
             let loads = 0, paging = false, pageCount = 2, cursor = "old", resets = 0;
-            let items = ["withdrawn"], shown = [...items], trail, emptyText;
+            let items = ["withdrawn"], shown = [...items], trail, emptyText, selected;
             const skeleton = noop, showNote = noop, showProblem = (message) => assert.equal(message, "");
             const dismiss = () => resets++, revalidatePictures = noop, rememberPictures = noop;
             const drawCrumbs = noop, drawChips = noop, draw = noop, scheduleRecheck = noop;
@@ -256,6 +256,7 @@ mod tests {
               location:{encode:item=>item, resolve:async()=>{reads++;return result;}},
             };
             const showProblem = (_, action) => retry = action, showNote = noop, locationNotice = noop;
+            const opened = [], look = item => opened.push(item.key);
             const dismiss = () => selected = null, revalidatePictures = () => clears++;
             "#,
             &GALLERY_SCRIPT[start..end],
@@ -264,14 +265,17 @@ mod tests {
               const none = new Map();
               await verifyPreview(new Map([["saved",result]]),1);
               assert.equal(reads,0);
+              assert.deepEqual(opened,["saved"],"listing alone cannot authorize the picture");
               await verifyPreview(none,1);
               assert.equal(reads,1);
+              assert.deepEqual(opened,["saved","saved"]);
               assert.equal(selected.key,"saved");
               result = {key:"wrong"};
               const late = verifyPreview(none,1);
               locationTurn++; selected = {key:"new"};
               await late;
               assert.equal(selected.key,"new");
+              assert.equal(opened.length,2);
               await verifyPreview(none,1);
               assert.equal(selected,null);
               selected = {key:"old"};
@@ -298,6 +302,11 @@ mod tests {
               assert.equal(selected,null);
               assert.equal(retry,undefined);
               assert.equal(timer.ms,10);
+              const previous = clears;
+              selected = items[0];
+              await timer.fn();
+              assert.equal(clears,previous+1,"unchanged keys still need a new picture check");
+              assert.equal(opened.at(-1),"new");
               let finish;
               config.list = () => new Promise(resolve=>finish=resolve);
               const pending = timer.fn();
@@ -312,6 +321,117 @@ mod tests {
               delete config.recheckAfter;
               await retry();
               assert.equal(timer,undefined);
+            })().catch(error=>{console.error(error);process.exitCode=1;});
+            "#,
+        ]
+        .concat();
+        let ran = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
+    fn a_reused_card_cannot_keep_a_refused_picture() {
+        let start = GALLERY_SCRIPT.find("const fillPicture =").unwrap();
+        let end = GALLERY_SCRIPT.find("const showCover =").unwrap();
+        let script = [
+            r#"
+            const assert = require("node:assert/strict");
+            const pictures = new Map(), PICTURE_RETRIES = [], always = () => true;
+            const place = () => assert.fail("a stale answer was painted or unchanged picture replaced");
+            let pictureVersion = 0, finish;
+            const smallPicture = async item => {
+              if (item.key === "delayed") return new Promise(r=>finish=r);
+              return item.key === "other" ? {url:"previous",status:"ready"} : {status:"error"};
+            };
+            const card = () => {
+              const classes = new Set(["has-picture"]);
+              const node = {
+                classList:{contains:x=>classes.has(x),add:x=>classes.add(x),remove:x=>classes.delete(x)},
+                isConnected:true, dataset:{}, querySelector:()=>node.image,
+                image:{src:"previous",remove:()=>delete node.image},
+              };
+              return node;
+            };
+            "#,
+            &GALLERY_SCRIPT[start..end],
+            r#"
+            (async()=>{
+              const denied = card(), other = card(), delayed = card();
+              const check = (node,key) => fillPicture(node,{key},always,always,always);
+              const late = check(delayed,"delayed");
+              pictureVersion++;
+              await check(denied,"refused");
+              await check(other,"other");
+              assert.equal(denied.image,undefined);
+              assert.equal(denied.classList.contains("has-picture"),false);
+              assert.equal(denied.dataset.preview,"error");
+              assert.equal(other.image.src,"previous");
+              assert.equal(other.dataset.preview,"ready");
+              finish({url:"withdrawn"});
+              await late;
+            })().catch(error=>{console.error(error);process.exitCode=1;});
+            "#,
+        ]
+        .concat();
+        let ran = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
+    fn opening_a_picture_checks_access_independently_of_the_card() {
+        let cache = GALLERY_SCRIPT.find("const pictures =").unwrap();
+        let gathering = GALLERY_SCRIPT.find("const gathering =").unwrap();
+        let look = GALLERY_SCRIPT.find("const look =").unwrap();
+        let location = GALLERY_SCRIPT.find("const restoreLocation =").unwrap();
+        let script = [
+            r#"
+            const assert = require("node:assert/strict"), noop = () => {};
+            let selected, returnFocus, related, lookTurn = 0, locationTurn = 0, reads = 0, resolve;
+            const cardsByKey = new Map(), icon = noop, drawFields = noop, updateSteps = noop;
+            const stageNotice = noop, showDrawing = noop, locationNotice = noop, updateLocation = noop;
+            const image = {hidden:true,removeAttribute(){delete this.src;}};
+            const modal = {open:false,showModal(){this.open=true;},close(){this.open=false;}};
+            const $ = id => id === "stage-image" ? image : id === "look" ? modal : {};
+            const showStagePicture = url => {image.src=url;image.hidden=false;};
+            const veoveoGalleryPictureQueue = () => async (run,needed) => needed() ? run() : null;
+            const item = {key:"same"}, positive = {mediaType:"image/jpeg",data:"first"};
+            const config = {thumbnail:async (request,size) => {
+              assert.equal(size,"large");
+              reads++;
+              if (reads===2) return new Promise(finish => resolve=finish);
+              if (reads===3) throw Error("refused");
+              return {...positive,data:"visible"+reads};
+            }};
+            "#,
+            &GALLERY_SCRIPT[cache..gathering],
+            &GALLERY_SCRIPT[look..location],
+            r#"
+            (async()=>{
+              await look(item);
+              assert.match(image.src,/visible1$/);
+              dismiss(false);
+              assert.equal(image.src,undefined);
+              const late=look(item);
+              assert.equal(reads,2,"reopening reused old bytes");
+              dismiss(false);
+              await look(item);
+              assert.equal(reads,3);
+              assert.equal(image.hidden,true);
+              assert.equal(image.src,undefined);
+              assert.equal(selected,item);
+              resolve(positive);
+              await late;
+              assert.equal(image.hidden,true);
+              await look(item);
+              assert.match(image.src,/visible4$/);
             })().catch(error=>{console.error(error);process.exitCode=1;});
             "#,
         ]

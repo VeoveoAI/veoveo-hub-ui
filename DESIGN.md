@@ -83,13 +83,23 @@ cursor. Pictures that come with a page show at once. Cards entering the visible
 area ask for ready pictures in batches of up to 24, starting with the viewport
 before nearby cards. Ready checks and the selected preview have reserved
 capacity when background draws are busy. A pending result schedules a draw
-while the card is still needed. The selected item shows its small picture
-while the larger one loads. Pictures are kept by size and revision-aware item
-identity within the current document. Visible cards retry a temporary request
+while the card is still needed. A listing establishes the item. Its picture
+may require additional grants. Each opening, including Forward and Retry,
+requests the large picture from the adapter. Navigation and fields remain
+usable while it loads. A refused picture leaves the metadata available
+without an earlier image or explanation. A late answer cannot repaint a
+different selection, even after closing and reopening the same item.
+Small pictures are shared by revision-aware item identity within one
+listing. Visible cards retry a temporary request
 failure within a small fixed budget. Cards and their dialog distinguish loading, an available
 picture, a known absence of a preview and a temporary failure. A listing
 recheck updates the pages already read and retains unchanged cards
-and the position of a visible card. A preview that drops out of the
+and the position of a visible card. A fresh listing invalidates old
+picture results even when the same keys return. Recheck visible cards
+through the usual batches and the open picture through its adapter.
+Offscreen cards wait until needed. Exercise a readable item with an
+unavailable picture, a delayed old answer, an independent readable
+picture and recovery on the next check. A preview that drops out of the
 listing can stay open only if its adapter confirms the exact key. A failed
 recheck clears the previous listing and preview and offers a fresh read.
 When the adapter requests periodic checks, a failed first read or recheck
