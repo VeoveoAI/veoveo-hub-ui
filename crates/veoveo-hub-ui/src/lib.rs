@@ -136,14 +136,14 @@ mod tests {
             const nextWatcher = {unobserve:noop}, recheckTimer = null, recheckDelay = null;
             let loads = 0, paging = false, pageCount = 2, cursor = "old", resets = 0;
             let items = ["withdrawn"], shown = [...items], trail, emptyText;
-            const skeleton = noop, showNote = noop, showProblem = assert.fail;
+            const skeleton = noop, showNote = noop, showProblem = (message) => assert.equal(message, "");
             const dismiss = () => resets++, revalidatePictures = noop, rememberPictures = noop;
             const drawCrumbs = noop, drawChips = noop, draw = noop, scheduleRecheck = noop;
             const calls = [];
             const listPage = async (after) => {
               calls.push(after);
               if (after) return {restart:true};
-              return {items:[{key:"current"}], next: calls.length === 3 ? "stale" : null};
+              return {items:[{key:"current"}], nextCursor: calls.length === 3 ? "stale" : null};
             };
             "#,
             &GALLERY_SCRIPT[start..end],
@@ -157,6 +157,13 @@ mod tests {
               assert.deepEqual(calls, ["old",null,null,"stale",null]);
               assert.equal(resets, 2);
               assert.deepEqual(items, [{key:"current"}]);
+              const visited = new Set();
+              assert.equal(continuation({items:[],nextCursor:""}, visited), "");
+              assert.equal(continuation({nextCursor:"opaque"}, visited), "opaque");
+              assert.throws(() => continuation({nextCursor:""}, visited), /repeated cursor/);
+              assert.throws(() => continuation({nextCursor:12}, visited), /invalid/);
+              assert.equal(continuation({nextCursor:null}, visited), null);
+              assert.equal(continuation({}, visited), null);
             })().catch(error => { console.error(error); process.exitCode = 1; });
             "#,
         ]

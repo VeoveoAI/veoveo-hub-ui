@@ -42,7 +42,7 @@ supplies an adapter, a script that calls `veoveoGallery` with:
 | `aspect` | The cards' shape, `4 / 3` by default |
 | `placeholder`, `remoteSearch`, `refresh` | The filter's words, whether the server filters by name, and whether to offer Refresh |
 | `modes` | Optional `{value, label}` choices for the listing, with the first choice selected initially |
-| `list({at, search, cursor, mode})` | A page: `items`, `next`, `trail` for where it is, `empty` for an empty one, and optionally `pictures`, what is ready of what is on it, each `{key, mediaType, data}`. A positive `recheckAfter` asks the gallery to reconcile the visible listing in the indicated milliseconds |
+| `list({at, search, cursor, mode})` | A page: `items`, `nextCursor`, `trail` for where it is, `empty` for an empty one, and optionally `pictures`, what is ready of what is on it, each `{key, mediaType, data}`. A positive `recheckAfter` asks the gallery to reconcile the visible listing in the indicated milliseconds |
 | `thumbnail(item, size)` | `{mediaType, data}` from a tool of the server's own, with optional `status` and `reason` |
 | `thumbnails(items, size)` | Optional: in one request, a readiness result for each item. A result can carry `{mediaType, data}`, `{pending: true}`, or an explicit `status` of `pending`, `unavailable` or `error` with an optional `reason` |
 | `open(item)` | The URL `ui/open-link` opens |
@@ -62,6 +62,13 @@ the item requests its preview.
 `about` is one short fact for its card, such as its size. `fields` is the record the server holds of an item, and the closer look shows it
 as it is: each value under its own name, a nested one under a dotted name such as `provenance.actingServer`. A gallery never composes a
 record into a sentence, and adds nothing to what the record says.
+
+The adapter returns the provider's `nextCursor` unchanged. Only null or an
+omitted cursor ends the list. Preserve empty tokens and intermediate pages.
+Check each continuation for a cycle before appending items. On failure
+keep already accepted cards and expose retry. Reconcile into a fresh
+cursor history and commit it only for the current request. Exercise a
+repeated token, an empty page and a changed selection during reconciliation.
 
 The next page loads as the end of the list comes near and joins what is showing.
 Only the listing owner decides when a continuation is obsolete. An adapter

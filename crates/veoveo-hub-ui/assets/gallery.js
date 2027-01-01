@@ -537,7 +537,7 @@ const veoveoGallery = (configure) => {
   };
 
   const nextWatcher = new IntersectionObserver((seen) => {
-    if (seen.some(({ isIntersecting }) => isIntersecting) && cursor) load(false);
+    if (seen.some(({ isIntersecting }) => isIntersecting) && cursor !== null) load(false);
   }, { rootMargin: "600px" });
 
   let paging = false;
@@ -565,20 +565,31 @@ const veoveoGallery = (configure) => {
     shown = [];
     return load(true);
   };
+  let continuations = new Set();
+  const continuation = (page, seen) => {
+    const token = page.nextCursor;
+    if (token == null) return null;
+    if (typeof token !== "string" || seen.has(token)) {
+      throw new Error("The list returned an invalid or repeated cursor.");
+    }
+    seen.add(token);
+    return token;
+  };
   const recheckListing = async (delay) => {
     if (document.hidden || paging) return scheduleRecheck(delay);
     const mine = loads;
     const pages = [];
+    const seen = new Set();
     let next = null;
     try {
       for (let number = 0; number < pageCount; number += 1) {
         const page = await listPage(next);
         if (mine !== loads) return;
-        if (page.restart && next) return restartListing();
+        if (page.restart && next !== null) return restartListing();
         if (page.restart) return showProblem("The first page could not be read.", () => load(true));
         pages.push(page);
-        next = page.next || null;
-        if (!next) break;
+        next = continuation(page, seen);
+        if (next === null) break;
       }
       if (!pages.length) return;
     } catch {
@@ -593,10 +604,11 @@ const veoveoGallery = (configure) => {
     pages.forEach(rememberPictures);
     items = [...entries.values()];
     pageCount = pages.length;
+    continuations = seen;
     cursor = next;
     trail = pages[0].trail || [];
     emptyText = pages[0].empty || "";
-    $("more").hidden = !cursor;
+    $("more").hidden = cursor === null;
     $("more").textContent = "More";
     drawCrumbs();
     drawChips();
@@ -610,11 +622,11 @@ const veoveoGallery = (configure) => {
     if (focused) cardsByKey.get(focused)?.focus({ preventScroll: true });
     if (focusAfterClose) returnFocus = cardsByKey.get(focusAfterClose);
     nextWatcher.unobserve($("more"));
-    if (cursor) nextWatcher.observe($("more"));
+    if (cursor !== null) nextWatcher.observe($("more"));
     scheduleRecheck(pages[0].recheckAfter);
   };
   const load = async (fresh) => {
-    if (!fresh && (!cursor || paging)) return;
+    if (!fresh && (cursor === null || paging)) return;
     paging = !fresh;
     $("more").disabled = paging;
     nextWatcher.unobserve($("more"));
@@ -632,13 +644,16 @@ const veoveoGallery = (configure) => {
       if (mine !== loads) return;
       if (page.restart && !fresh) return restartListing();
       if (page.restart) throw new Error("The first page cannot be continued.");
+      const seen = fresh ? new Set() : continuations;
+      const next = continuation(page, seen);
       rememberPictures(page);
       pageCount = fresh ? 1 : pageCount + 1;
       items = fresh ? page.items : [...items, ...page.items];
       trail = page.trail || [];
       emptyText = page.empty || "";
-      cursor = page.next || null;
-      $("more").hidden = !cursor;
+      continuations = seen;
+      cursor = next;
+      $("more").hidden = cursor === null;
       $("more").textContent = "More";
       if (fresh) {
         drawCrumbs();
@@ -650,7 +665,7 @@ const veoveoGallery = (configure) => {
       }
       if (page.notice) showNote(page.notice);
       // The next page, when the end of this one is already in sight.
-      if (cursor) nextWatcher.observe($("more"));
+      if (cursor !== null) nextWatcher.observe($("more"));
       scheduleRecheck(page.recheckAfter);
     } catch (error) {
       if (mine !== loads) return;
