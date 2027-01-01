@@ -4,7 +4,8 @@
 //
 //   veoveoGallery((ui) => ({
 //     title, aspect, placeholder, remoteSearch, refresh, modes,
-//     list: async ({ at, search, cursor, mode }) => ({ items, next, trail, empty, pictures, recheckAfter }),
+//     list: async ({ at, search, cursor, mode }) => ({ items, next, trail, empty, pictures, recheckAfter, notice }),
+//     // A continuation can instead return { restart: true } when the listing changed.
 //     thumbnail: async (item, size) => ({ mediaType, data, status, reason }),
 //     thumbnails: async (items, size) => [{ mediaType, data, status, reason }], // cache readiness
 //     open: (item) => url,
@@ -557,6 +558,13 @@ const veoveoGallery = (configure) => {
     recheckDelay = delay;
     if (delay > 0) recheckTimer = setTimeout(() => recheckListing(delay), delay);
   };
+  const restartListing = () => {
+    dismiss(true);
+    revalidatePictures();
+    items = [];
+    shown = [];
+    return load(true);
+  };
   const recheckListing = async (delay) => {
     if (document.hidden || paging) return scheduleRecheck(delay);
     const mine = loads;
@@ -566,6 +574,8 @@ const veoveoGallery = (configure) => {
       for (let number = 0; number < pageCount; number += 1) {
         const page = await listPage(next);
         if (mine !== loads) return;
+        if (page.restart && next) return restartListing();
+        if (page.restart) return showProblem("The first page could not be read.", () => load(true));
         pages.push(page);
         next = page.next || null;
         if (!next) break;
@@ -591,6 +601,8 @@ const veoveoGallery = (configure) => {
     drawCrumbs();
     drawChips();
     draw(true);
+    const notice = pages.find((page) => page.notice)?.notice;
+    if (notice) showNote(notice);
     if (before) {
       const anchor = cardsByKey.get(before[0]);
       if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
@@ -618,6 +630,8 @@ const veoveoGallery = (configure) => {
     try {
       const page = await listPage(cursor);
       if (mine !== loads) return;
+      if (page.restart && !fresh) return restartListing();
+      if (page.restart) throw new Error("The first page cannot be continued.");
       rememberPictures(page);
       pageCount = fresh ? 1 : pageCount + 1;
       items = fresh ? page.items : [...items, ...page.items];
@@ -634,6 +648,7 @@ const veoveoGallery = (configure) => {
         drawChips();
         drawMore(page.items);
       }
+      if (page.notice) showNote(page.notice);
       // The next page, when the end of this one is already in sight.
       if (cursor) nextWatcher.observe($("more"));
       scheduleRecheck(page.recheckAfter);

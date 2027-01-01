@@ -126,6 +126,50 @@ mod tests {
     }
 
     #[test]
+    fn changed_cursor_restarts_paging_and_reconciliation_without_appending() {
+        let start = GALLERY_SCRIPT.find("const restartListing =").unwrap();
+        let end = GALLERY_SCRIPT.find("const go = (target)").unwrap();
+        let script = [
+            r#"
+            const assert = require("node:assert/strict");
+            const document = {hidden:false}, $ = () => ({}), noop = () => {};
+            const nextWatcher = {unobserve:noop}, recheckTimer = null, recheckDelay = null;
+            let loads = 0, paging = false, pageCount = 2, cursor = "old", resets = 0;
+            let items = ["withdrawn"], shown = [...items], trail, emptyText;
+            const skeleton = noop, showNote = noop, showProblem = assert.fail;
+            const dismiss = () => resets++, revalidatePictures = noop, rememberPictures = noop;
+            const drawCrumbs = noop, drawChips = noop, draw = noop, scheduleRecheck = noop;
+            const calls = [];
+            const listPage = async (after) => {
+              calls.push(after);
+              if (after) return {restart:true};
+              return {items:[{key:"current"}], next: calls.length === 3 ? "stale" : null};
+            };
+            "#,
+            &GALLERY_SCRIPT[start..end],
+            r#"
+            (async () => {
+              await load(false);
+              assert.deepEqual(calls, ["old",null]);
+              assert.deepEqual(items, [{key:"current"}]);
+              pageCount = 2;
+              await recheckListing(100);
+              assert.deepEqual(calls, ["old",null,null,"stale",null]);
+              assert.equal(resets, 2);
+              assert.deepEqual(items, [{key:"current"}]);
+            })().catch(error => { console.error(error); process.exitCode = 1; });
+            "#,
+        ]
+        .concat();
+        let ran = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
     fn ready_viewport_cards_and_selection_have_capacity_while_cold_draws_wait() {
         let script = [
             GALLERY_SCRIPT,

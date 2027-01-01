@@ -64,6 +64,12 @@ as it is: each value under its own name, a nested one under a dotted name such a
 record into a sentence, and adds nothing to what the record says.
 
 The next page loads as the end of the list comes near and joins what is showing.
+Only the listing owner decides when a continuation is obsolete. An adapter
+can return `{ restart: true }` on that page. The gallery discards the old
+cards and preview, preserves search and mode, then starts at page one.
+It checks for superseded requests before restarting and never retries a
+restart on page one. A page can supply a plain text `notice` about coverage.
+Exercise both loading more and reconciling several pages with a stale cursor.
 A failed next page leaves those cards in place and offers a retry at the same
 cursor. Pictures that come with a page show at once. Cards entering the visible
 area ask for ready pictures in batches of up to 24, starting with the viewport
