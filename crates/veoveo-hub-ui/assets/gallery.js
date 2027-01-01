@@ -553,7 +553,7 @@ const veoveoGallery = (configure) => {
       keepPicture(pictureKey(picture, "small"), pictureState(picture));
     }
   };
-  const scheduleRecheck = (delay) => {
+  const scheduleRecheck = (delay = config.recheckAfter) => {
     clearTimeout(recheckTimer);
     recheckDelay = delay;
     if (delay > 0) recheckTimer = setTimeout(() => recheckListing(delay), delay);
@@ -594,6 +594,7 @@ const veoveoGallery = (configure) => {
     draw();
     showNote("");
     showProblem(message, () => load(true));
+    scheduleRecheck();
   };
   let continuations = new Set();
   const continuation = (page, seen) => {
@@ -612,7 +613,8 @@ const veoveoGallery = (configure) => {
     const seen = new Set();
     let next = null;
     try {
-      for (let number = 0; number < pageCount; number += 1) {
+      // After a failed read there are no trusted pages or cursors left.
+      for (let number = 0; number < Math.max(1, pageCount); number += 1) {
         const page = await listPage(next);
         if (mine !== loads) return;
         if (page.restart && next !== null) return restartListing();
@@ -621,12 +623,12 @@ const veoveoGallery = (configure) => {
         next = continuation(page, seen);
         if (next === null) break;
       }
-      if (!pages.length) return;
     } catch {
       if (mine === loads) refuseListing("The listing could not be verified.");
       return;
     }
     const entries = new Map(pages.flatMap((page) => page.items.map((item) => [item.key, item])));
+    showProblem("");
     if (items.some((item) => !entries.has(item.key))) revalidatePictures();
     void verifyPreview(entries, mine);
     const before = [...cardsByKey].find(([key, node]) => entries.has(key) && node.getBoundingClientRect().bottom > 0);

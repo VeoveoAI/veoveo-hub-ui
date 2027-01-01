@@ -232,20 +232,31 @@ mod tests {
 
     #[test]
     fn recheck_requires_current_preview_access_and_clears_failed_listings() {
-        let start = GALLERY_SCRIPT.find("const verifyPreview =").unwrap();
-        let end = GALLERY_SCRIPT.find("const load = async").unwrap();
+        let start = GALLERY_SCRIPT.find("let recheckTimer =").unwrap();
+        let end = GALLERY_SCRIPT.find("const go = (target)").unwrap();
         let script = [
             r#"
             const assert = require("node:assert/strict");
-            const document = {hidden:false}, more = {}, $ = () => more, noop = () => {};
+            const document = {hidden:false}, more = {value:"filter"}, $ = () => more, noop = () => {};
             let loads = 1, locationTurn = 0, selected = {key:"saved"}, result = selected;
             let items = [{key:"old"}], trail = ["old"], cursor = "next", pageCount = 1, paging = false;
-            let retry, clears = 0, reads = 0;
+            let retry, clears = 0, reads = 0, timer, emptyText, returnFocus, shown, typing;
+            const cardsByKey = new Map(), modes = {value:"layers"}, at = {}, skeleton = noop;
+            const calls = [];
+            const setTimeout = (fn, ms) => timer = {fn, ms};
+            const clearTimeout = id => { if (timer === id) timer = undefined; };
             const nextWatcher = {unobserve:noop}, drawChips = noop, drawCrumbs = noop, draw = noop;
-            const config = {location:{encode:item=>item, resolve:async()=>{reads++;return result;}}};
+            const config = {
+              recheckAfter:60, remoteSearch:true,
+              list: async args => {
+                calls.push(args);
+                if (calls.length < 3) throw Error("refused");
+                return {items:[{key:"new"}], recheckAfter:10};
+              },
+              location:{encode:item=>item, resolve:async()=>{reads++;return result;}},
+            };
             const showProblem = (_, action) => retry = action, showNote = noop, locationNotice = noop;
             const dismiss = () => selected = null, revalidatePictures = () => clears++;
-            const listPage = async () => { throw Error("refused"); };
             "#,
             &GALLERY_SCRIPT[start..end],
             r#"
@@ -272,6 +283,35 @@ mod tests {
               assert.deepEqual(trail,[]);
               assert.equal(more.hidden,true);
               assert.equal(typeof retry,"function");
+              assert.equal(timer?.ms,60,"a failed recheck stopped discovery");
+              document.hidden = true;
+              await timer.fn();
+              assert.equal(calls.length,1);
+              document.hidden = false;
+              await timer.fn();
+              assert.equal(calls.length,2);
+              assert.deepEqual(items,[]);
+              assert.equal(timer.ms,60);
+              await timer.fn();
+              assert.deepEqual(calls[2],{at,cursor:null,search:"filter",mode:"layers"});
+              assert.deepEqual(items,[{key:"new"}]);
+              assert.equal(selected,null);
+              assert.equal(retry,undefined);
+              assert.equal(timer.ms,10);
+              let finish;
+              config.list = () => new Promise(resolve=>finish=resolve);
+              const pending = timer.fn();
+              leave();
+              finish({items:[{key:"stale"}]});
+              await pending;
+              assert.deepEqual(items,[]);
+              assert.equal(timer,undefined);
+              config.list = async () => { throw Error("refused"); };
+              await load(true);
+              assert.equal(timer.ms,60);
+              delete config.recheckAfter;
+              await retry();
+              assert.equal(timer,undefined);
             })().catch(error=>{console.error(error);process.exitCode=1;});
             "#,
         ]

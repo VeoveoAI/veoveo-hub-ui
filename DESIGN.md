@@ -42,7 +42,8 @@ supplies an adapter, a script that calls `veoveoGallery` with:
 | `aspect` | The cards' shape, `4 / 3` by default |
 | `placeholder`, `remoteSearch`, `refresh` | The filter's words, whether the server filters by name, and whether to offer Refresh |
 | `modes` | Optional `{value, label}` choices for the listing, with the first choice selected initially |
-| `list({at, search, cursor, mode})` | A page: `items`, `nextCursor`, `trail` for where it is, `empty` for an empty one, and optionally `pictures`, what is ready of what is on it, each `{key, mediaType, data}`. A positive `recheckAfter` asks the gallery to reconcile the visible listing in the indicated milliseconds |
+| `recheckAfter` | Optional interval in milliseconds for refreshing the visible listing, including recovery from a failed read |
+| `list({at, search, cursor, mode})` | A page with `items`, `nextCursor`, `trail` for where it is, `empty` for an empty one, and optionally `pictures` already available, each `{key, mediaType, data}`. A page can override `recheckAfter` for its next check |
 | `thumbnail(item, size)` | `{mediaType, data}` from a tool of the server's own, with optional `status` and `reason` |
 | `thumbnails(items, size)` | Optional: in one request, a readiness result for each item. A result can carry `{mediaType, data}`, `{pending: true}`, or an explicit `status` of `pending`, `unavailable` or `error` with an optional `reason` |
 | `open(item)` | The URL `ui/open-link` opens |
@@ -91,6 +92,13 @@ recheck updates the pages already read and retains unchanged cards
 and the position of a visible card. A preview that drops out of the
 listing can stay open only if its adapter confirms the exact key. A failed
 recheck clears the previous listing and preview and offers a fresh read.
+When the adapter requests periodic checks, a failed first read or recheck
+also schedules the next check at the adapter's normal interval. Recover
+from page one with the current filters, without restoring the old preview,
+cursor or pictures. A hidden document waits. Leaving the gallery cancels
+the check. Manual retry replaces the scheduled check. Exercise a repeated
+failure, recovery, a late reply after navigation and an adapter without
+periodic checks.
 Ignore results from before navigation or a newer preview selection.
 Exercise withdrawal, an independent saved preview and late answers after
 the reader moves on. Refresh and
