@@ -177,6 +177,51 @@ mod tests {
     }
 
     #[test]
+    fn navigation_supersedes_a_pending_preview_without_writing_history() {
+        let start = GALLERY_SCRIPT.find("const leave =").unwrap();
+        let end = GALLERY_SCRIPT.find("const previewReason =").unwrap();
+        let dismiss = GALLERY_SCRIPT.find("const dismiss =").unwrap();
+        let step = GALLERY_SCRIPT.find("const step =").unwrap();
+        let script = [
+            r#"
+            const assert = require("node:assert/strict");
+            let loads = 1, items = [1], shown = [1], cursor = "next", at, filter, pending;
+            const ui = {}, noop = () => {}, $ = () => ({}), nextWatcher = {unobserve:noop};
+            const recheckTimer = null, typing = null, revalidatePictures = noop, locationNotice = noop;
+            const events = [], look = item => events.push(item.key), load = () => events.push(at);
+            const updateLocation = () => events.push("history");
+            const config = {location:{key: key => key, resolve: () => new Promise(r => pending = r)}};
+            "#,
+            &GALLERY_SCRIPT[start..end],
+            &GALLERY_SCRIPT[dismiss..step],
+            r#"
+            (async () => {
+              for (const navigate of [() => ui.go("new"), ui.leave]) {
+                const old = restoreLocation("old");
+                navigate();
+                pending({key:"old"});
+                await old;
+              }
+              assert.equal(cursor, null);
+              assert.deepEqual(shown, []);
+              assert.deepEqual(events, ["new"]);
+              const fresh = restoreLocation("fresh");
+              pending({key:"fresh"});
+              await fresh;
+              assert.deepEqual(events, ["new","fresh"]);
+            })().catch(error => {console.error(error);process.exitCode=1;});
+            "#,
+        ]
+        .concat();
+        let ran = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
     fn recheck_requires_current_preview_access_and_clears_failed_listings() {
         let start = GALLERY_SCRIPT.find("const verifyPreview =").unwrap();
         let end = GALLERY_SCRIPT.find("const load = async").unwrap();

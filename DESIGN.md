@@ -100,6 +100,10 @@ such as absence of visible geometry comes from the source. Model and scene
 cards fit the whole picture inside their frame.
 
 An adapter's `ui.go(at)` moves the gallery to a place it would list, for a server whose page holds a gallery beside something else.
+The adapter calls `ui.leave()` when switching away. Both transitions
+invalidate pending pages and preview lookups and dismiss the previous
+selection without writing history. Navigation during connection starts
+one listing. Check a delayed, off-page preview across both transitions.
 
 Every name is a stranger's text, so it reaches the page only as text. A picture reaches it only as a `data:image/` URL.
 
@@ -110,6 +114,9 @@ arguments through its server, including for items outside the loaded pages. The
 gallery consumes the host's initial tool input and subsequent history changes.
 On hosts advertising `ai.veoveo/app-location`, opening a preview adds a browser
 history entry and Previous or Next updates that entry. Back and Close restore
+the underlying location. The adapter receives the history action with
+`encode(item, action)` so it can distinguish fields to preserve on Close.
+When that location is unchanged, the gallery retains
 the gallery's filter, display mode, scroll position and focused card. Forward
 and a pasted link select the same item. A URL contains stable source identities.
 Images and credentials stay out of history. The adapter supplies the precise

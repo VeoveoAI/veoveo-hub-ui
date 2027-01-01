@@ -716,8 +716,20 @@ const veoveoGallery = (configure) => {
     }
   };
 
-  const go = (target) => {
+  const leave = () => {
+    ++loads;
+    clearTimeout(typing);
+    clearTimeout(recheckTimer);
+    nextWatcher.unobserve($("more"));
+    cursor = null;
+    items = [];
+    shown = [];
+    dismiss(false);
+    locationNotice("");
     revalidatePictures();
+  };
+  const go = (target) => {
+    leave();
     at = target;
     filter = "all";
     $("search").value = "";
@@ -725,6 +737,7 @@ const veoveoGallery = (configure) => {
     return load(true);
   };
   ui.go = go;
+  ui.leave = leave;
 
   // A closer look.
   let selected = null;
@@ -777,7 +790,7 @@ const veoveoGallery = (configure) => {
   const updateLocation = (action, item) => {
     if (!config.location || !veoveoApp.appLocation()) return;
     const turn = locationTurn;
-    void veoveoApp.changeLocation(action, config.location.encode(item)).catch(() => {
+    void veoveoApp.changeLocation(action, config.location.encode(item, action)).catch(() => {
       if (turn === locationTurn) locationNotice("The browser address could not be updated.");
     });
   };
@@ -929,6 +942,6 @@ const veoveoGallery = (configure) => {
     }
     connected = true;
     if (initialLocation) void restoreLocation(initialLocation);
-    await load(true);
+    if (!loads) await load(true);
   })();
 };
