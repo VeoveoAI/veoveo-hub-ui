@@ -87,8 +87,13 @@ while the larger one loads. Pictures are kept by size and revision-aware item
 identity within the current document. Visible cards retry a temporary request
 failure within a small fixed budget. Cards and their dialog distinguish loading, an available
 picture, a known absence of a preview and a temporary failure. A listing
-recheck updates the pages already read and retains the dialog, unchanged cards
-and the position of a visible card. Refresh and
+recheck updates the pages already read and retains unchanged cards
+and the position of a visible card. A preview that drops out of the
+listing can stay open only if its adapter confirms the exact key. A failed
+recheck clears the previous listing and preview and offers a fresh read.
+Ignore results from before navigation or a newer preview selection.
+Exercise withdrawal, an independent saved preview and late answers after
+the reader moves on. Refresh and
 changing the gallery location replace the current document's picture cache.
 Replies to earlier requests do not fill the replacement cache. An explanation
 such as absence of visible geometry comes from the source. Model and scene

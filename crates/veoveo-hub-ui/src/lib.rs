@@ -177,6 +177,60 @@ mod tests {
     }
 
     #[test]
+    fn recheck_requires_current_preview_access_and_clears_failed_listings() {
+        let start = GALLERY_SCRIPT.find("const verifyPreview =").unwrap();
+        let end = GALLERY_SCRIPT.find("const load = async").unwrap();
+        let script = [
+            r#"
+            const assert = require("node:assert/strict");
+            const document = {hidden:false}, more = {}, $ = () => more, noop = () => {};
+            let loads = 1, locationTurn = 0, selected = {key:"saved"}, result = selected;
+            let items = [{key:"old"}], trail = ["old"], cursor = "next", pageCount = 1, paging = false;
+            let retry, clears = 0, reads = 0;
+            const nextWatcher = {unobserve:noop}, drawChips = noop, drawCrumbs = noop, draw = noop;
+            const config = {location:{encode:item=>item, resolve:async()=>{reads++;return result;}}};
+            const showProblem = (_, action) => retry = action, showNote = noop, locationNotice = noop;
+            const dismiss = () => selected = null, revalidatePictures = () => clears++;
+            const listPage = async () => { throw Error("refused"); };
+            "#,
+            &GALLERY_SCRIPT[start..end],
+            r#"
+            (async()=>{
+              const none = new Map();
+              await verifyPreview(new Map([["saved",result]]),1);
+              assert.equal(reads,0);
+              await verifyPreview(none,1);
+              assert.equal(reads,1);
+              assert.equal(selected.key,"saved");
+              result = {key:"wrong"};
+              const late = verifyPreview(none,1);
+              locationTurn++; selected = {key:"new"};
+              await late;
+              assert.equal(selected.key,"new");
+              await verifyPreview(none,1);
+              assert.equal(selected,null);
+              selected = {key:"old"};
+              await recheckListing(10);
+              assert.equal(selected,null);
+              assert.equal(clears,1);
+              assert.equal(cursor,null);
+              assert.deepEqual(items,[]);
+              assert.deepEqual(trail,[]);
+              assert.equal(more.hidden,true);
+              assert.equal(typeof retry,"function");
+            })().catch(error=>{console.error(error);process.exitCode=1;});
+            "#,
+        ]
+        .concat();
+        let ran = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
     fn ready_viewport_cards_and_selection_have_capacity_while_cold_draws_wait() {
         let script = [
             GALLERY_SCRIPT,

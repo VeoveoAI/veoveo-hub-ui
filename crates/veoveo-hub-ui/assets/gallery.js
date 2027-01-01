@@ -565,6 +565,36 @@ const veoveoGallery = (configure) => {
     shown = [];
     return load(true);
   };
+  const verifyPreview = async (entries, mine) => {
+    // A saved preview may be outside the loaded pages or the active filter.
+    const item = selected;
+    if (!item || entries.has(item.key)) return;
+    const turn = locationTurn;
+    let checked;
+    try {
+      if (config.location) checked = await config.location.resolve(config.location.encode(item));
+    } catch {
+      // Without a fresh answer the preview is no longer established.
+    }
+    if (mine !== loads || turn !== locationTurn || item !== selected || checked?.key === item.key) return;
+    dismiss(true);
+    locationNotice("This preview is unavailable.");
+  };
+  const refuseListing = (message) => {
+    dismiss(true);
+    revalidatePictures();
+    nextWatcher.unobserve($("more"));
+    $("more").hidden = true;
+    cursor = null;
+    pageCount = 0;
+    items = [];
+    trail = [];
+    drawCrumbs();
+    drawChips();
+    draw();
+    showNote("");
+    showProblem(message, () => load(true));
+  };
   let continuations = new Set();
   const continuation = (page, seen) => {
     const token = page.nextCursor;
@@ -586,17 +616,19 @@ const veoveoGallery = (configure) => {
         const page = await listPage(next);
         if (mine !== loads) return;
         if (page.restart && next !== null) return restartListing();
-        if (page.restart) return showProblem("The first page could not be read.", () => load(true));
+        if (page.restart) return refuseListing("The first page could not be read.");
         pages.push(page);
         next = continuation(page, seen);
         if (next === null) break;
       }
       if (!pages.length) return;
     } catch {
-      if (mine === loads) scheduleRecheck(delay);
+      if (mine === loads) refuseListing("The listing could not be verified.");
       return;
     }
     const entries = new Map(pages.flatMap((page) => page.items.map((item) => [item.key, item])));
+    if (items.some((item) => !entries.has(item.key))) revalidatePictures();
+    void verifyPreview(entries, mine);
     const before = [...cardsByKey].find(([key, node]) => entries.has(key) && node.getBoundingClientRect().bottom > 0);
     const top = before?.[1].getBoundingClientRect().top;
     const focused = document.activeElement?._item?.key;
@@ -670,10 +702,7 @@ const veoveoGallery = (configure) => {
     } catch (error) {
       if (mine !== loads) return;
       if (fresh) {
-        $("groups").replaceChildren();
-        items = [];
-        shown = [];
-        showProblem(`This could not be read: ${error.message}`, () => load(true));
+        refuseListing(`This could not be read: ${error.message}`);
       } else {
         $("more").textContent = "Retry next page";
         showNote(`The next page could not be read: ${error.message}`);
